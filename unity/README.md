@@ -37,4 +37,14 @@ ZRay를 직접 조작해 보는 Unity 샘플이다. 구조선을 조종해 45초
 unity test ./unity --mode PlayMode --output ./unity/Logs/playmode-results.xml
 ```
 
+## 에디터 화면과 Edit Mode 검사
+
+[OrbitSalvageEditorPage](Assets/OrbitSalvage/Editor/OrbitSalvageEditorPage.cs)는 ZRay 에디터 창(Shift+F1)에만 뜨는 샘플 화면이다. 사이드바의 **궤도 구조 → 구조 도우미** 줄을 고른다. 줄 왼쪽의 `E`는 에디터 창에만 있는 화면이라는 표시다. 플레이하지 않을 때는 샘플 씬을 고르는 `ObjectField`가 보이고, 플레이 중에는 회수 진행과 **라운드 재시작** 단추가 보인다. 이 단추는 호스트로 `salvage.restart` 치트를 실행한다.
+
+**Window → General → Test Runner → EditMode**나 아래 명령으로 에디터 창의 화면 검사를 실행한다. 이 검사는 샘플 씬으로 플레이에 들어갔다 나오면서 도메인 리로드를 끈 설정과 켠 설정 모두에서 뷰가 다시 만들어지는지 확인한다.
+
+```sh
+unity test ./unity --mode EditMode --output ./unity/Logs/editmode-results.xml
+```
+
 [Packages/manifest.json](Packages/manifest.json)의 `file:../../src`는 `unity/Packages/`에서 저장소의 패키지 원본을 가리킨다. 패키지 소스를 고치면 다시 임포트된다. 샘플의 Standalone 플레이어에는 `LUMERA_ZRAY`가 설정되어 있어 **File → Build Profiles → Build And Run**으로 빌드한 뒤에도 같은 치트를 사용할 수 있다.
