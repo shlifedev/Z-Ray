@@ -48,6 +48,7 @@ internal static partial class ZRayChecks
         Run(CheckDraftStore);
         Run(CheckMenuState);
         Run(CheckMenuPages);
+        Run(CheckEditorPages);
         Run(CheckCategoryTree);
     }
 

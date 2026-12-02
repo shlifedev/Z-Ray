@@ -12,13 +12,14 @@ namespace Lumera.ZRay
         public bool IsPage { get; }
         public bool HasChildren { get; }
         public bool IsCollapsed { get; }
+        public bool IsEditorOnly { get; }
 
         public MenuCategory(string key, string title, int depth, int count)
-            : this(key, title, depth, count, false, false, false)
+            : this(key, title, depth, count, false, false, false, false)
         {
         }
 
-        public MenuCategory(string key, string title, int depth, int count, bool bPage, bool bHasChildren, bool bCollapsed)
+        public MenuCategory(string key, string title, int depth, int count, bool bPage, bool bHasChildren, bool bCollapsed, bool bEditorOnly)
         {
             Key = key;
             Title = title;
@@ -27,6 +28,7 @@ namespace Lumera.ZRay
             IsPage = bPage;
             HasChildren = bHasChildren;
             IsCollapsed = bCollapsed;
+            IsEditorOnly = bEditorOnly;
         }
     }
 
@@ -88,6 +90,7 @@ namespace Lumera.ZRay
         private readonly CheatDraftStore _drafts;
         private readonly CheatMenuState _state;
         private readonly MenuPageRegistry? _pagesOrNull;
+        private readonly MenuPageRegistry? _editorPagesOrNull;
         private MenuPage? _pageOrNull;
         private string _category;
         private string _query = "";
@@ -97,6 +100,7 @@ namespace Lumera.ZRay
         private int _recentVersion = -1;
         private int _stateVersion = -1;
         private int _pagesVersion = -1;
+        private int _editorPagesVersion = -1;
 
         public IReadOnlyList<MenuCategory> Categories => _categories;
         public MenuPage? PageOrNull => _pageOrNull;
@@ -135,7 +139,7 @@ namespace Lumera.ZRay
 
         public bool IsSearching => _query.Length > 0;
 
-        public CheatMenuModel(CheatRegistry registry, FavoriteSet favorites, CommandHistory history, CheatDraftStore? draftsOrNull = null, CheatMenuState? stateOrNull = null, MenuPageRegistry? pagesOrNull = null)
+        public CheatMenuModel(CheatRegistry registry, FavoriteSet favorites, CommandHistory history, CheatDraftStore? draftsOrNull = null, CheatMenuState? stateOrNull = null, MenuPageRegistry? pagesOrNull = null, MenuPageRegistry? editorPagesOrNull = null)
         {
             _registry = registry ?? throw new ArgumentNullException(nameof(registry));
             _favorites = favorites ?? throw new ArgumentNullException(nameof(favorites));
@@ -143,14 +147,16 @@ namespace Lumera.ZRay
             _drafts = draftsOrNull ?? new CheatDraftStore();
             _state = stateOrNull ?? new CheatMenuState();
             _pagesOrNull = pagesOrNull;
+            _editorPagesOrNull = editorPagesOrNull;
             _category = _state.Category;
         }
 
         public bool Refresh()
         {
             int pagesVersion = _pagesOrNull?.Version ?? 0;
+            int editorPagesVersion = _editorPagesOrNull?.Version ?? 0;
             if (!_bDirty && _registryVersion == _registry.Version && _favoritesVersion == _favorites.Version && _recentVersion == _history.RecentVersion
-                && _stateVersion == _state.Version && _pagesVersion == pagesVersion)
+                && _stateVersion == _state.Version && _pagesVersion == pagesVersion && _editorPagesVersion == editorPagesVersion)
             {
                 return false;
             }
@@ -161,8 +167,9 @@ namespace Lumera.ZRay
             _recentVersion = _history.RecentVersion;
             _stateVersion = _state.Version;
             _pagesVersion = pagesVersion;
+            _editorPagesVersion = editorPagesVersion;
             BuildCategories();
-            MenuPage? selectedPageOrNull = _category.StartsWith(PAGE_KEY_PREFIX, StringComparison.Ordinal) ? _pagesOrNull?.FindOrNull(_category.Substring(PAGE_KEY_PREFIX.Length)) : null;
+            MenuPage? selectedPageOrNull = FindPageOrNull(_category);
             BuildEntries(selectedPageOrNull);
             _pageOrNull = IsSearching ? null : selectedPageOrNull;
             Version++;
@@ -271,24 +278,8 @@ namespace Lumera.ZRay
                 AddCategoryWithParents(definitions[index].Category);
             }
 
-            if (_pagesOrNull != null)
-            {
-                IReadOnlyList<MenuPage> pages = _pagesOrNull.Pages;
-                for (int index = pages.Count - 1; index >= 0; index--)
-                {
-                    MenuPage page = pages[index];
-                    if (!_nodeKeys.Add(GetPageKey(page)))
-                    {
-                        continue;
-                    }
-
-                    _nodes.Add(new TreeNode(page.Path, page));
-                    if (page.Category.Length > 0)
-                    {
-                        AddCategoryWithParents(page.Category);
-                    }
-                }
-            }
+            AddPageNodes(_pagesOrNull, false);
+            AddPageNodes(_editorPagesOrNull, true);
 
             _nodes.Sort(NODE_ORDER);
             _category = _state.Category;
@@ -327,7 +318,7 @@ namespace Lumera.ZRay
                 string title = path.Substring(nameStart);
                 if (node.PageOrNull != null)
                 {
-                    _categories.Add(new MenuCategory(GetPageKey(node.PageOrNull), title, depth, 0, true, false, false));
+                    _categories.Add(new MenuCategory(GetPageKey(node.PageOrNull), title, depth, 0, true, false, false, node.IsEditorOnly));
                     continue;
                 }
 
@@ -338,8 +329,43 @@ namespace Lumera.ZRay
                     collapsedOrNull = path;
                 }
 
-                _categories.Add(new MenuCategory(path, title, depth, CountInCategory(path), false, bHasChildren, bCollapsed));
+                _categories.Add(new MenuCategory(path, title, depth, CountInCategory(path), false, bHasChildren, bCollapsed, false));
             }
+        }
+
+        private void AddPageNodes(MenuPageRegistry? registryOrNull, bool bEditorOnly)
+        {
+            if (registryOrNull == null)
+            {
+                return;
+            }
+
+            IReadOnlyList<MenuPage> pages = registryOrNull.Pages;
+            for (int index = pages.Count - 1; index >= 0; index--)
+            {
+                MenuPage page = pages[index];
+                if (!_nodeKeys.Add(GetPageKey(page)))
+                {
+                    continue;
+                }
+
+                _nodes.Add(new TreeNode(page.Path, page, bEditorOnly));
+                if (page.Category.Length > 0)
+                {
+                    AddCategoryWithParents(page.Category);
+                }
+            }
+        }
+
+        private MenuPage? FindPageOrNull(string categoryKey)
+        {
+            if (!categoryKey.StartsWith(PAGE_KEY_PREFIX, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            string path = categoryKey.Substring(PAGE_KEY_PREFIX.Length);
+            return _pagesOrNull?.FindOrNull(path) ?? _editorPagesOrNull?.FindOrNull(path);
         }
 
         private void AddCategoryWithParents(string path)
@@ -356,7 +382,7 @@ namespace Lumera.ZRay
         {
             if (_nodeKeys.Add(path))
             {
-                _nodes.Add(new TreeNode(path, null));
+                _nodes.Add(new TreeNode(path, null, false));
             }
         }
 
@@ -390,11 +416,13 @@ namespace Lumera.ZRay
         {
             public string Path { get; }
             public MenuPage? PageOrNull { get; }
+            public bool IsEditorOnly { get; }
 
-            public TreeNode(string path, MenuPage? pageOrNull)
+            public TreeNode(string path, MenuPage? pageOrNull, bool bEditorOnly)
             {
                 Path = path;
                 PageOrNull = pageOrNull;
+                IsEditorOnly = bEditorOnly;
             }
         }
 

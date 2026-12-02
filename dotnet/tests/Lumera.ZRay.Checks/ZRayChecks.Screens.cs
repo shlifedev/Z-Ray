@@ -460,6 +460,51 @@ internal static partial class ZRayChecks
         Check(Throws(() => new TestPage("버프", "보기/둘")), "화면 이름에는 '/'를 쓸 수 없다.");
     }
 
+    private static void CheckEditorPages()
+    {
+        Fixture fixture = new Fixture();
+        MenuPageRegistry pages = new MenuPageRegistry();
+        MenuPageRegistry editorPages = new MenuPageRegistry();
+        CheatMenuModel plain = new CheatMenuModel(fixture.Registry, new FavoriteSet(), fixture.History, null, new CheatMenuState(), pages);
+        CheatMenuModel model = new CheatMenuModel(fixture.Registry, new FavoriteSet(), fixture.History, null, new CheatMenuState(), pages, editorPages);
+        model.Refresh();
+        plain.Refresh();
+
+        TestPage tool = new TestPage("도구/에디터", "점검");
+        string toolKey = CheatMenuModel.GetPageKey(tool);
+        editorPages.Register(tool);
+        Check(model.Refresh() && FindCategory(model, toolKey) is { IsPage: true, IsEditorOnly: true, Depth: 2, Title: "점검" }, "에디터 등록처의 화면 줄은 화면이면서 에디터 전용이다.");
+        Check(FindCategory(model, "도구/에디터") is { IsPage: false, IsEditorOnly: false, HasChildren: true } && FindCategory(model, "도구").Depth == 0, "에디터 화면을 둔 분류와 부모 분류도 생긴다.");
+        Check(IndexOfCategory(plain, toolKey) < 0 && IndexOfCategory(plain, "도구/에디터") < 0, "에디터 등록처를 받지 않은 모델에는 그 화면 줄이 없다.");
+        model.Category = toolKey;
+        Check(model.Refresh() && model.PageOrNull == tool && model.Entries.Count == 0, "에디터 화면 줄을 고르면 그 화면을 준다.");
+
+        TestPage runtime = new TestPage("월드", "시계");
+        IDisposable runtimeRegistration = pages.Register(runtime);
+        Check(model.Refresh() && FindCategory(model, CheatMenuModel.GetPageKey(runtime)) is { IsPage: true, IsEditorOnly: false }, "일반 등록처의 화면 줄은 에디터 전용이 아니다.");
+
+        TestPage shadowed = new TestPage("월드", "시계");
+        IDisposable shadowedRegistration = editorPages.Register(shadowed);
+        string clockKey = CheatMenuModel.GetPageKey(runtime);
+        model.Category = clockKey;
+        Check(model.Refresh() && CountCategories(model, clockKey) == 1 && FindCategory(model, clockKey).IsEditorOnly == false && model.PageOrNull == runtime,
+            "같은 경로가 양쪽에 있으면 줄은 하나고 일반 등록처의 화면이 이긴다.");
+        runtimeRegistration.Dispose();
+        Check(model.Refresh() && CountCategories(model, clockKey) == 1 && FindCategory(model, clockKey).IsEditorOnly && model.PageOrNull == shadowed,
+            "일반 등록처에서 해제하면 에디터 화면이 에디터 전용으로 보인다.");
+        shadowedRegistration.Dispose();
+
+        MenuPageRegistry onlyEditor = new MenuPageRegistry();
+        TestPage lone = new TestPage("", "혼자");
+        onlyEditor.Register(lone);
+        CheatMenuModel bare = new CheatMenuModel(new CheatRegistry(new ValueTypeRegistry(), static problem => { }), new FavoriteSet(), new CommandHistory(), null, new CheatMenuState(), null, onlyEditor);
+        bare.Refresh();
+        string loneKey = CheatMenuModel.GetPageKey(lone);
+        bare.Category = loneKey;
+        Check(bare.Refresh() && FindCategory(bare, loneKey) is { IsPage: true, IsEditorOnly: true, Depth: 0 } && bare.PageOrNull == lone && bare.Entries.Count == 0,
+            "치트가 하나도 없어도 에디터 화면만으로 줄과 화면이 선다.");
+    }
+
     private static bool Throws(Action action)
     {
         try
