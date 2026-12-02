@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text;
 using static Lumera.ZRay.Checks.Checker;
@@ -391,6 +392,99 @@ internal static partial class ZRayChecks
         Check(beforeRegister.Refresh() && beforeRegister.Category == CheatMenuModel.ALL_KEY && early.Category == "플레이어/재화", "고른 분류의 치트가 아직 없으면 전체를 보이되 고른 분류는 잊지 않는다.");
         fixture.Registry.Register(new TestCheats());
         Check(beforeRegister.Refresh() && beforeRegister.Category == "플레이어/재화", "그 분류의 치트가 등록되면 다시 그 분류를 보인다.");
+    }
+
+    private sealed class TestPage : MenuPage
+    {
+        public TestPage(string category) : base(category)
+        {
+        }
+    }
+
+    private static void CheckMenuPages()
+    {
+        Fixture fixture = new Fixture();
+        MenuPageRegistry pages = new MenuPageRegistry();
+        CheatMenuState state = new CheatMenuState();
+        CheatMenuModel model = new CheatMenuModel(fixture.Registry, new FavoriteSet(), fixture.History, null, state, pages);
+        model.Refresh();
+        Check(model.PageOrNull == null && FindCategory(model, "디버그").Depth < 0, "화면이 없으면 분류도 없다.");
+
+        TestPage buff = new TestPage("디버그/버프");
+        IDisposable buffRegistration = pages.Register(buff);
+        Check(model.Refresh() && FindCategory(model, "디버그").Depth == 0 && FindCategory(model, "디버그/버프").HasPage && FindCategory(model, "디버그/버프").Count == 0,
+            "치트가 없어도 화면을 등록하면 그 분류와 부모 분류가 생긴다.");
+        model.Category = "디버그/버프";
+        Check(model.Refresh() && model.PageOrNull == buff && model.Entries.Count == 0, "화면 분류를 고르면 그 화면을 준다.");
+        model.Query = "골드";
+        Check(model.Refresh() && model.PageOrNull == null, "검색 중에는 화면을 보이지 않는다.");
+        model.Query = "";
+
+        TestPage world = new TestPage("월드");
+        IDisposable worldRegistration = pages.Register(world);
+        model.Category = "월드";
+        Check(model.Refresh() && model.PageOrNull == world && FindGroup(model, "월드") >= 0, "치트가 있는 분류에 화면을 달면 화면과 치트를 같이 준다.");
+        worldRegistration.Dispose();
+        Check(model.Refresh() && model.PageOrNull == null && model.Category == "월드", "화면을 떼면 치트만 남는다.");
+
+        model.Category = "디버그/버프";
+        buffRegistration.Dispose();
+        Check(model.Refresh() && model.Category == CheatMenuModel.ALL_KEY && state.Category == "디버그/버프", "화면 분류가 사라지면 전체를 보이되 고른 분류는 잊지 않는다.");
+        buffRegistration = pages.Register(new TestPage("디버그/버프"));
+        Check(model.Refresh() && model.Category == "디버그/버프" && model.PageOrNull != null, "같은 분류의 화면이 다시 등록되면 그 화면으로 돌아간다.");
+
+        bool bThrew = false;
+        try
+        {
+            new TestPage("/버프");
+        }
+        catch (ArgumentException)
+        {
+            bThrew = true;
+        }
+
+        Check(bThrew, "분류 이름이 '/'로 시작하면 받지 않는다.");
+    }
+
+    private static void CheckCategoryTree()
+    {
+        Fixture fixture = new Fixture();
+        MenuPageRegistry pages = new MenuPageRegistry();
+        pages.Register(new TestPage("플레이어 기록"));
+        CheatMenuState state = new CheatMenuState();
+        CheatMenuModel model = new CheatMenuModel(fixture.Registry, new FavoriteSet(), fixture.History, null, state, pages);
+        model.Refresh();
+        int player = IndexOfCategory(model, "플레이어");
+        Check(IndexOfCategory(model, "플레이어/재화") == player + 1 && IndexOfCategory(model, "플레이어 기록") == player + 2,
+            "자식 분류는 이름이 비슷한 다른 분류보다 먼저 부모 바로 밑에 온다.");
+        Check(model.Categories[player].HasChildren && !model.Categories[player].IsCollapsed && !model.Categories[player + 1].HasChildren, "자식이 있는 분류만 접을 수 있다.");
+
+        int expandedCount = model.Categories[player].Count;
+        model.ToggleCategoryCollapsed("플레이어");
+        Check(model.Refresh() && model.Categories[player].IsCollapsed && IndexOfCategory(model, "플레이어/재화") < 0 && IndexOfCategory(model, "플레이어 기록") == player + 1,
+            "접은 분류의 자식은 목록에서 빠지고, 다른 분류는 그대로다.");
+        Check(model.Categories[player].Count == expandedCount && expandedCount > FindCategory(model, "플레이어 기록").Count, "접어도 개수는 자식 분류의 치트까지 센다.");
+
+        MemoryStore store = new MemoryStore();
+        state.Save(store);
+        CheatMenuState loaded = new CheatMenuState();
+        loaded.Load(store);
+        Check(loaded.IsCategoryCollapsed("플레이어") && !loaded.IsCollapsed("플레이어"), "접은 분류는 묶음 접기와 따로 저장한다.");
+        model.ToggleCategoryCollapsed("플레이어");
+        Check(model.Refresh() && IndexOfCategory(model, "플레이어/재화") == player + 1, "다시 펴면 자식이 돌아온다.");
+    }
+
+    private static int IndexOfCategory(CheatMenuModel model, string key)
+    {
+        for (int index = 0; index < model.Categories.Count; index++)
+        {
+            if (model.Categories[index].Key == key)
+            {
+                return index;
+            }
+        }
+
+        return -1;
     }
 
     private static int CountGroups(CheatMenuModel model, bool bCollapsed)

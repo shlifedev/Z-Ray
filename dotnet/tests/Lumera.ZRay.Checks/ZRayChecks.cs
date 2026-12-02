@@ -47,6 +47,8 @@ internal static partial class ZRayChecks
         Run(CheckNumericLimits);
         Run(CheckDraftStore);
         Run(CheckMenuState);
+        Run(CheckMenuPages);
+        Run(CheckCategoryTree);
     }
 
     private sealed class Fixture

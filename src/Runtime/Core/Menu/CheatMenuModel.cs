@@ -9,13 +9,24 @@ namespace Lumera.ZRay
         public string Title { get; }
         public int Depth { get; }
         public int Count { get; }
+        public bool HasPage { get; }
+        public bool HasChildren { get; }
+        public bool IsCollapsed { get; }
 
         public MenuCategory(string key, string title, int depth, int count)
+            : this(key, title, depth, count, false, false, false)
+        {
+        }
+
+        public MenuCategory(string key, string title, int depth, int count, bool bHasPage, bool bHasChildren, bool bCollapsed)
         {
             Key = key;
             Title = title;
             Depth = depth;
             Count = count;
+            HasPage = bHasPage;
+            HasChildren = bHasChildren;
+            IsCollapsed = bCollapsed;
         }
     }
 
@@ -61,6 +72,7 @@ namespace Lumera.ZRay
         public const string PROPERTIES_TITLE = "프로퍼티";
 
         private static readonly Comparison<KeyValuePair<int, CheatDefinition>> RANK_ORDER = static (left, right) => left.Key.CompareTo(right.Key);
+        private static readonly Comparison<string> PATH_ORDER = ComparePaths;
 
         private readonly CheatRegistry _registry;
         private readonly FavoriteSet _favorites;
@@ -73,6 +85,8 @@ namespace Lumera.ZRay
         private readonly HashSet<string> _expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly CheatDraftStore _drafts;
         private readonly CheatMenuState _state;
+        private readonly MenuPageRegistry? _pagesOrNull;
+        private MenuPage? _pageOrNull;
         private string _category;
         private string _query = "";
         private bool _bDirty = true;
@@ -80,8 +94,10 @@ namespace Lumera.ZRay
         private int _favoritesVersion = -1;
         private int _recentVersion = -1;
         private int _stateVersion = -1;
+        private int _pagesVersion = -1;
 
         public IReadOnlyList<MenuCategory> Categories => _categories;
+        public MenuPage? PageOrNull => _pageOrNull;
         public IReadOnlyList<MenuEntry> Entries => _entries;
         public int Version { get; private set; }
 
@@ -117,20 +133,22 @@ namespace Lumera.ZRay
 
         public bool IsSearching => _query.Length > 0;
 
-        public CheatMenuModel(CheatRegistry registry, FavoriteSet favorites, CommandHistory history, CheatDraftStore? draftsOrNull = null, CheatMenuState? stateOrNull = null)
+        public CheatMenuModel(CheatRegistry registry, FavoriteSet favorites, CommandHistory history, CheatDraftStore? draftsOrNull = null, CheatMenuState? stateOrNull = null, MenuPageRegistry? pagesOrNull = null)
         {
             _registry = registry ?? throw new ArgumentNullException(nameof(registry));
             _favorites = favorites ?? throw new ArgumentNullException(nameof(favorites));
             _history = history ?? throw new ArgumentNullException(nameof(history));
             _drafts = draftsOrNull ?? new CheatDraftStore();
             _state = stateOrNull ?? new CheatMenuState();
+            _pagesOrNull = pagesOrNull;
             _category = _state.Category;
         }
 
         public bool Refresh()
         {
+            int pagesVersion = _pagesOrNull?.Version ?? 0;
             if (!_bDirty && _registryVersion == _registry.Version && _favoritesVersion == _favorites.Version && _recentVersion == _history.RecentVersion
-                && _stateVersion == _state.Version)
+                && _stateVersion == _state.Version && _pagesVersion == pagesVersion)
             {
                 return false;
             }
@@ -140,8 +158,10 @@ namespace Lumera.ZRay
             _favoritesVersion = _favorites.Version;
             _recentVersion = _history.RecentVersion;
             _stateVersion = _state.Version;
+            _pagesVersion = pagesVersion;
             BuildCategories();
             BuildEntries();
+            _pageOrNull = IsSearching ? null : _pagesOrNull?.FindOrNull(_category);
             Version++;
             return true;
         }
@@ -171,6 +191,11 @@ namespace Lumera.ZRay
         public void ToggleCollapsed(string groupKey)
         {
             _state.SetCollapsed(groupKey, !_state.IsCollapsed(groupKey));
+        }
+
+        public void ToggleCategoryCollapsed(string path)
+        {
+            _state.SetCategoryCollapsed(path, !_state.IsCategoryCollapsed(path));
         }
 
         public void ToggleAllGroups()
@@ -234,16 +259,19 @@ namespace Lumera.ZRay
                 }
 
                 total++;
-                string path = definitions[index].Category;
-                for (int slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
-                {
-                    AddPath(path.Substring(0, slash));
-                }
-
-                AddPath(path);
+                AddPathWithParents(definitions[index].Category);
             }
 
-            _paths.Sort(string.CompareOrdinal);
+            if (_pagesOrNull != null)
+            {
+                IReadOnlyList<MenuPage> pages = _pagesOrNull.Pages;
+                for (int index = 0; index < pages.Count; index++)
+                {
+                    AddPathWithParents(pages[index].Category);
+                }
+            }
+
+            _paths.Sort(PATH_ORDER);
             _category = _state.Category;
             if (_category != ALL_KEY && _category != FAVORITES_KEY && _category != RECENT_KEY && _category != PROPERTIES_KEY && !_paths.Contains(_category))
             {
@@ -255,9 +283,16 @@ namespace Lumera.ZRay
             _categories.Add(new MenuCategory(FAVORITES_KEY, FAVORITES_TITLE, 0, CountShown(_favorites.Ids)));
             _categories.Add(new MenuCategory(RECENT_KEY, RECENT_TITLE, 0, CountShown(_history.RecentCheatIds)));
             _categories.Add(new MenuCategory(PROPERTIES_KEY, PROPERTIES_TITLE, 0, CountProperties()));
+            string? collapsedOrNull = null;
             for (int index = 0; index < _paths.Count; index++)
             {
                 string path = _paths[index];
+                if (collapsedOrNull != null && IsUnder(path, collapsedOrNull))
+                {
+                    continue;
+                }
+
+                collapsedOrNull = null;
                 int depth = 0;
                 int nameStart = 0;
                 for (int position = 0; position < path.Length; position++)
@@ -269,8 +304,26 @@ namespace Lumera.ZRay
                     }
                 }
 
-                _categories.Add(new MenuCategory(path, path.Substring(nameStart), depth, CountInCategory(path)));
+                bool bHasChildren = index + 1 < _paths.Count && IsUnder(_paths[index + 1], path);
+                bool bCollapsed = bHasChildren && _state.IsCategoryCollapsed(path);
+                if (bCollapsed)
+                {
+                    collapsedOrNull = path;
+                }
+
+                bool bHasPage = _pagesOrNull?.FindOrNull(path) != null;
+                _categories.Add(new MenuCategory(path, path.Substring(nameStart), depth, CountInCategory(path), bHasPage, bHasChildren, bCollapsed));
             }
+        }
+
+        private void AddPathWithParents(string path)
+        {
+            for (int slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
+            {
+                AddPath(path.Substring(0, slash));
+            }
+
+            AddPath(path);
         }
 
         private void AddPath(string path)
@@ -279,6 +332,27 @@ namespace Lumera.ZRay
             {
                 _paths.Add(path);
             }
+        }
+
+        private static bool IsUnder(string path, string parent)
+        {
+            return path.Length > parent.Length && path[parent.Length] == '/' && path.StartsWith(parent, StringComparison.Ordinal);
+        }
+
+        private static int ComparePaths(string left, string right)
+        {
+            int length = Math.Min(left.Length, right.Length);
+            for (int index = 0; index < length; index++)
+            {
+                char leftChar = left[index] == '/' ? '\0' : left[index];
+                char rightChar = right[index] == '/' ? '\0' : right[index];
+                if (leftChar != rightChar)
+                {
+                    return leftChar.CompareTo(rightChar);
+                }
+            }
+
+            return left.Length.CompareTo(right.Length);
         }
 
         private void BuildEntries()

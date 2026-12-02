@@ -7,8 +7,10 @@ namespace Lumera.ZRay
     {
         private const string CATEGORY_KEY = "Lumera.ZRay.MenuCategory.v1";
         private const string COLLAPSED_KEY = "Lumera.ZRay.CollapsedGroups.v1";
+        private const string COLLAPSED_CATEGORIES_KEY = "Lumera.ZRay.CollapsedCategories.v1";
 
         private readonly HashSet<string> _collapsed = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _collapsedCategories = new HashSet<string>(StringComparer.Ordinal);
         private string _category = CheatMenuModel.ALL_KEY;
 
         public int Version { get; private set; }
@@ -40,31 +42,55 @@ namespace Lumera.ZRay
             }
         }
 
+        public bool IsCategoryCollapsed(string path)
+        {
+            return _collapsedCategories.Contains(path);
+        }
+
+        public void SetCategoryCollapsed(string path, bool bCollapsed)
+        {
+            if (bCollapsed ? _collapsedCategories.Add(path) : _collapsedCategories.Remove(path))
+            {
+                Version++;
+            }
+        }
+
         public void Load(IKeyValueStore store)
         {
             _category = Uri.UnescapeDataString(store.GetStringOrNull(CATEGORY_KEY) ?? "");
-            List<string> keys = new List<string>();
-            CommandHistory.ReadLines(store.GetStringOrNull(COLLAPSED_KEY), keys, int.MaxValue);
-            _collapsed.Clear();
-            foreach (string key in keys)
-            {
-                _collapsed.Add(Uri.UnescapeDataString(key));
-            }
-
+            ReadSet(store, COLLAPSED_KEY, _collapsed);
+            ReadSet(store, COLLAPSED_CATEGORIES_KEY, _collapsedCategories);
             Version++;
         }
 
         public void Save(IKeyValueStore store)
         {
-            List<string> keys = new List<string>(_collapsed.Count);
-            foreach (string key in _collapsed)
+            store.SetString(CATEGORY_KEY, Uri.EscapeDataString(_category));
+            WriteSet(store, COLLAPSED_KEY, _collapsed);
+            WriteSet(store, COLLAPSED_CATEGORIES_KEY, _collapsedCategories);
+        }
+
+        private static void ReadSet(IKeyValueStore store, string storeKey, HashSet<string> output)
+        {
+            List<string> keys = new List<string>();
+            CommandHistory.ReadLines(store.GetStringOrNull(storeKey), keys, int.MaxValue);
+            output.Clear();
+            foreach (string key in keys)
+            {
+                output.Add(Uri.UnescapeDataString(key));
+            }
+        }
+
+        private static void WriteSet(IKeyValueStore store, string storeKey, HashSet<string> values)
+        {
+            List<string> keys = new List<string>(values.Count);
+            foreach (string key in values)
             {
                 keys.Add(Uri.EscapeDataString(key));
             }
 
             keys.Sort(string.CompareOrdinal);
-            store.SetString(CATEGORY_KEY, Uri.EscapeDataString(_category));
-            store.SetString(COLLAPSED_KEY, string.Join("\n", keys));
+            store.SetString(storeKey, string.Join("\n", keys));
         }
     }
 }
