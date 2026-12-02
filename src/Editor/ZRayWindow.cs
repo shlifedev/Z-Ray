@@ -146,10 +146,10 @@ namespace Lumera.ZRay.Editor
 
         private void Tick()
         {
-            ZRayHost host = EditorApplication.isPlaying ? ZRayHost.CurrentOrNull : null;
-            if (host != _hostOrNull)
+            ZRayHost liveHostOrNull = FindLiveHostOrNull();
+            if (!ReferenceEquals(liveHostOrNull, _hostOrNull))
             {
-                Bind(host);
+                Bind(liveHostOrNull);
             }
 
             bool bBound = _hostOrNull != null;
@@ -173,6 +173,12 @@ namespace Lumera.ZRay.Editor
             {
                 _console.Tick();
             }
+        }
+
+        private static ZRayHost FindLiveHostOrNull()
+        {
+            ZRayHost hostOrNull = EditorApplication.isPlaying ? ZRayHost.CurrentOrNull : null;
+            return hostOrNull != null ? hostOrNull : null;
         }
 
         private void UpdateHeaderActions()
