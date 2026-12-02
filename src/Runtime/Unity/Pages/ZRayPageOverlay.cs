@@ -61,6 +61,7 @@ namespace Lumera.ZRay
             _scroll = new ScrollView(ScrollViewMode.Vertical);
             _scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             _scroll.style.flexGrow = 1.0f;
+            _scroll.contentContainer.style.minHeight = Length.Percent(100.0f);
             StyleScroller(_scroll.verticalScroller);
             _frame.Add(_scroll);
             root.Add(_frame);

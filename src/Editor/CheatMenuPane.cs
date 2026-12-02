@@ -58,6 +58,7 @@ namespace Lumera.ZRay.Editor
             searchRow.Add(collapseAll);
             listArea.Add(searchRow);
             _pageArea.AddToClassList("page-area");
+            _pageArea.contentContainer.style.minHeight = Length.Percent(100.0f);
             _pageArea.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             _pageArea.style.display = DisplayStyle.None;
             listArea.Add(_pageArea);
