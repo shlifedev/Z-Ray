@@ -28,6 +28,7 @@ namespace Lumera.ZRay
         [SerializeField] private ToastView _toast = null;
         [SerializeField, Tooltip("툴킷 글꼴(갈무리11). 실행할 때 비트맵 TMP 글꼴로 만든다.")] private Font _font = null;
         [SerializeField] private Shader _bitmapShader = null;
+        [SerializeField, Tooltip("치트 메뉴 안의 화면(ZRayPage)이 쓰는 UI Toolkit 런타임 테마.")] private UnityEngine.UIElements.ThemeStyleSheet _pageTheme = null;
 
         private ZRayHost _host;
         private MultiplayerEventSystem _fallbackEventSystemOrNull;
@@ -43,6 +44,9 @@ namespace Lumera.ZRay
         public EDebuggerOverlay Current => _current;
         public float Scale { get; private set; } = 1.0f;
         public Texture CheckerTexture => _checkerOrNull;
+        public UnityEngine.UIElements.ThemeStyleSheet PageThemeOrNull => _pageTheme;
+        public Font FontOrNull => _font;
+        public int SortingOrder => GetComponent<Canvas>().sortingOrder;
 
         public void Initialize(ZRayHost host)
         {

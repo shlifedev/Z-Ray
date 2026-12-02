@@ -183,6 +183,37 @@
 .zray .category.selected { background-color: var(--zray-selected); border-left-color: var(--zray-accent); }
 .zray .category-title { flex-grow: 1; overflow: hidden; text-overflow: ellipsis; color: var(--zray-text); }
 .zray .category-count { color: var(--zray-muted); font-size: 11px; }
+.zray .category-twisty {
+    width: 16px;
+    height: 100%;
+    flex-shrink: 0;
+    padding: 0;
+    -unity-text-align: middle-center;
+    color: var(--zray-muted);
+    font-size: 10px;
+}
+.zray .category-twisty:hover { color: var(--zray-text); }
+.zray .category-badge {
+    flex-shrink: 0;
+    margin: 0 0 0 4px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background-color: var(--zray-accent-bg);
+    color: var(--zray-accent);
+    font-size: 10px;
+}
+
+.zray .page-area {
+    flex-grow: 0;
+    flex-shrink: 1;
+    min-height: 0;
+    max-height: 65%;
+    background-color: rgb(13, 16, 22);
+    color: rgb(244, 247, 252);
+    border-bottom-width: 1px;
+    border-bottom-color: rgb(66, 78, 100);
+}
+.zray .page-area.page-only { flex-grow: 1; max-height: none; border-bottom-width: 0; }
 
 .zray .list-area { flex-grow: 1; min-width: 0; background-color: var(--zray-surface); }
 .zray .search-row {

@@ -12,6 +12,7 @@ namespace Lumera.ZRay.Editor
         private const string FOLDER = ROOT + "/Prefabs";
         private const string CANVAS_PATH = FOLDER + "/ZRayCanvas.prefab";
         private const string FONT_PATH = ROOT + "/Fonts/Galmuri11.ttf";
+        private const string PAGE_THEME_PATH = ROOT + "/Pages/ZRayPageTheme.tss";
         private const string TMP_RESOURCES = "Packages/com.unity.ugui/Package Resources";
         private const string BITMAP_SHADER_PATH = TMP_RESOURCES + "/Shaders/TMP_Bitmap-Mobile.shader";
         private const string DEFAULT_FONT_PATH = TMP_RESOURCES + "/Fonts & Materials/LiberationSans SDF.asset";
@@ -60,6 +61,12 @@ namespace Lumera.ZRay.Editor
                 throw new InvalidOperationException($"툴킷 글꼴({FONT_PATH}) 또는 TMP 비트맵 셰이더({BITMAP_SHADER_PATH})가 없습니다.");
             }
 
+            UnityEngine.UIElements.ThemeStyleSheet pageTheme = AssetDatabase.LoadAssetAtPath<UnityEngine.UIElements.ThemeStyleSheet>(PAGE_THEME_PATH);
+            if (pageTheme == null)
+            {
+                throw new InvalidOperationException($"화면 테마({PAGE_THEME_PATH})가 없습니다.");
+            }
+
             Button segment = SavePrefab("SegmentButton", BuildSegmentButton).GetComponent<Button>();
             SuggestionRowView suggestionRow = SavePrefab("SuggestionRow", BuildSuggestionRow).GetComponent<SuggestionRowView>();
             ConsoleLineView consoleLine = SavePrefab("ConsoleLine", BuildConsoleLine).GetComponent<ConsoleLineView>();
@@ -72,13 +79,13 @@ namespace Lumera.ZRay.Editor
                 ConsoleView console = BuildConsole(root, consoleLine, suggestionRow);
                 CheatMenuView menu = BuildMenu(root, categoryRow, groupHeader, cheatRow, suggestionRow);
                 ToastView toast = BuildToast(root);
-                BuildCanvas(root, console, menu, toast, font, bitmapShader);
+                BuildCanvas(root, console, menu, toast, font, bitmapShader, pageTheme);
             }).GetComponent<ZRayCanvas>();
             AssetDatabase.SaveAssets();
             return canvas;
         }
 
-        private static void BuildCanvas(RectTransform root, ConsoleView console, CheatMenuView menu, ToastView toast, Font font, Shader bitmapShader)
+        private static void BuildCanvas(RectTransform root, ConsoleView console, CheatMenuView menu, ToastView toast, Font font, Shader bitmapShader, UnityEngine.UIElements.ThemeStyleSheet pageTheme)
         {
             Canvas canvas = root.gameObject.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -96,6 +103,7 @@ namespace Lumera.ZRay.Editor
                 Wire(serialized, "_toast", toast);
                 Wire(serialized, "_font", font);
                 Wire(serialized, "_bitmapShader", bitmapShader);
+                Wire(serialized, "_pageTheme", pageTheme);
                 serialized.ApplyModifiedPropertiesWithoutUndo();
             }
         }
@@ -161,7 +169,8 @@ namespace Lumera.ZRay.Editor
             hint.margin = new Vector4(2.0f, 0.0f, 2.0f, 0.0f);
             hintBar.gameObject.SetActive(false);
 
-            SuggestionListView suggestions = AddSuggestionList(root, "Suggestions", suggestionRow, 560.0f);
+            AddWindowFrame(panel.rectTransform, header.rectTransform, "Console", new Vector2(360.0f, 160.0f));
+            SuggestionListView suggestions = AddSuggestionList(panel.rectTransform, "Suggestions", suggestionRow, 560.0f);
             RectTransform suggestionsRect = (RectTransform)suggestions.transform;
             suggestionsRect.anchorMin = BOTTOM_LEFT;
             suggestionsRect.anchorMax = BOTTOM_LEFT;
@@ -264,6 +273,7 @@ namespace Lumera.ZRay.Editor
             footer.overflowMode = TextOverflowModes.Ellipsis;
             footer.margin = new Vector4(2.0f, 0.0f, 2.0f, 0.0f);
 
+            AddWindowFrame(panel.rectTransform, header.rectTransform, "Menu", new Vector2(480.0f, 280.0f));
             SuggestionListView popup = AddSuggestionList(panel.rectTransform, "Popup", suggestionRow, 320.0f);
             ColorPickerView picker = AddColorPicker(root);
 
@@ -395,6 +405,9 @@ namespace Lumera.ZRay.Editor
             label.overflowMode = TextOverflowModes.Ellipsis;
             TextMeshProUGUI count = AddLabel(root, "Count", "", ZRayTheme.MUTED, TextAlignmentOptions.MidlineRight);
             Place(count.rectTransform, MIDDLE_RIGHT, MIDDLE_RIGHT, -10.0f, 0.0f, 26.0f, ZRayTheme.ROW_HEIGHT);
+            Button twisty = AddButton(root, "Twisty", "▾", ZRayTheme.TRANSPARENT, ZRayTheme.MUTED, out TextMeshProUGUI twistyLabel);
+            Place((RectTransform)twisty.transform, MIDDLE_LEFT, MIDDLE_LEFT, 4.0f, 0.0f, CategoryRowView.TWISTY_WIDTH, ZRayTheme.ROW_HEIGHT);
+            Stretch(twistyLabel.rectTransform, 0.0f, 0.0f, 0.0f, 0.0f);
 
             using (SerializedObject serialized = new SerializedObject(view))
             {
@@ -402,6 +415,8 @@ namespace Lumera.ZRay.Editor
                 Wire(serialized, "_marker", marker);
                 Wire(serialized, "_label", label);
                 Wire(serialized, "_count", count);
+                Wire(serialized, "_twisty", twisty);
+                Wire(serialized, "_twistyLabel", twistyLabel);
                 serialized.ApplyModifiedPropertiesWithoutUndo();
             }
         }
@@ -685,6 +700,18 @@ namespace Lumera.ZRay.Editor
             Image fill = AddImage(edge.rectTransform, "Fill", ZRayTheme.CURSOR, false);
             Stretch(fill.rectTransform, 1.0f, 1.0f, 1.0f, 1.0f);
             return edge.rectTransform;
+        }
+
+        private static void AddWindowFrame(RectTransform panel, RectTransform header, string storeKey, Vector2 minSize)
+        {
+            ZRayWindowFrame frame = panel.gameObject.AddComponent<ZRayWindowFrame>();
+            using (SerializedObject serialized = new SerializedObject(frame))
+            {
+                Wire(serialized, "_header", header);
+                serialized.FindProperty("_storeKey").stringValue = storeKey;
+                serialized.FindProperty("_minSize").vector2Value = minSize;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
         }
 
         private static SuggestionListView AddSuggestionList(RectTransform parent, string name, SuggestionRowView rowPrefab, float width)

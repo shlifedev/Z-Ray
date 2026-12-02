@@ -14,6 +14,7 @@ namespace Lumera.ZRay.Editor
 
         private readonly ScrollView _categories = new ScrollView();
         private readonly ToolbarSearchField _search = new ToolbarSearchField();
+        private readonly ScrollView _pageArea = new ScrollView(ScrollViewMode.Vertical);
         private readonly ScrollView _list = new ScrollView();
         private readonly Label _footer = new Label();
         private readonly List<ValueRow> _valueRows = new List<ValueRow>();
@@ -22,6 +23,7 @@ namespace Lumera.ZRay.Editor
         private CheatMenuModel _model;
         private int _shownVersion = -1;
         private double _nextPollAt;
+        private MenuPage _shownPageOrNull;
 
         public VisualElement Root { get; } = new VisualElement();
 
@@ -55,6 +57,10 @@ namespace Lumera.ZRay.Editor
             collapseAll.style.flexShrink = 0.0f;
             searchRow.Add(collapseAll);
             listArea.Add(searchRow);
+            _pageArea.AddToClassList("page-area");
+            _pageArea.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            _pageArea.style.display = DisplayStyle.None;
+            listArea.Add(_pageArea);
             _list.mode = ScrollViewMode.Vertical;
             _list.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             _list.AddToClassList("grow");
@@ -68,7 +74,7 @@ namespace Lumera.ZRay.Editor
         public void Bind(ZRayHost hostOrNull)
         {
             _hostOrNull = hostOrNull;
-            _model = hostOrNull == null ? null : new CheatMenuModel(hostOrNull.Registry, hostOrNull.Favorites, hostOrNull.History, hostOrNull.Drafts, hostOrNull.MenuState);
+            _model = hostOrNull == null ? null : new CheatMenuModel(hostOrNull.Registry, hostOrNull.Favorites, hostOrNull.History, hostOrNull.Drafts, hostOrNull.MenuState, hostOrNull.Pages);
             _model?.Refresh();
             if (_model != null)
             {
@@ -79,6 +85,7 @@ namespace Lumera.ZRay.Editor
             _categories.Clear();
             _list.Clear();
             _valueRows.Clear();
+            ShowPage(null);
         }
 
         public void Tick()
@@ -123,7 +130,43 @@ namespace Lumera.ZRay.Editor
         {
             _shownVersion = _model.Version;
             RenderCategories();
+            ShowPage(_model.PageOrNull);
             RenderList();
+        }
+
+        private void ShowPage(MenuPage pageOrNull)
+        {
+            if (pageOrNull != _shownPageOrNull)
+            {
+                _shownPageOrNull = pageOrNull;
+                _pageArea.Clear();
+                if (pageOrNull is ZRayPage page)
+                {
+                    _pageArea.Add(CreatePageViewOrError(page));
+                    _pageArea.scrollOffset = Vector2.zero;
+                }
+            }
+
+            bool bShown = _pageArea.childCount > 0;
+            bool bHasCheats = _model != null && _model.Entries.Count > 0;
+            _pageArea.style.display = bShown ? DisplayStyle.Flex : DisplayStyle.None;
+            _pageArea.EnableInClassList("page-only", bShown && !bHasCheats);
+            _list.style.display = !bShown || bHasCheats ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        private static VisualElement CreatePageViewOrError(ZRayPage page)
+        {
+            try
+            {
+                return page.CreateView() ?? new Label($"{page.Category} 화면이 아무것도 만들지 않았습니다.");
+            }
+            catch (System.Exception exception)
+            {
+                Debug.LogException(exception);
+                Label error = new Label($"{page.Category} 화면을 만들지 못했습니다: {exception.Message}");
+                error.AddToClassList("empty");
+                return error;
+            }
         }
 
         private void RenderCategories()
@@ -134,19 +177,44 @@ namespace Lumera.ZRay.Editor
                 VisualElement row = new VisualElement();
                 row.AddToClassList("category");
                 row.EnableInClassList("selected", category.Key == _model.Category);
+                string key = category.Key;
+                Label twisty = new Label(category.HasChildren ? (category.IsCollapsed ? "▸" : "▾") : "");
+                twisty.AddToClassList("category-twisty");
+                twisty.style.marginLeft = 2 + (category.Depth * 12);
+                if (category.HasChildren)
+                {
+                    twisty.tooltip = category.IsCollapsed ? "펴기" : "접기";
+                    twisty.RegisterCallback<ClickEvent>(evt =>
+                    {
+                        evt.StopPropagation();
+                        ChangeMenuState(() => _model.ToggleCategoryCollapsed(key));
+                    });
+                }
+
                 Label title = new Label(category.Key == CheatMenuModel.FAVORITES_KEY ? "★ " + category.Title : category.Title);
                 title.AddToClassList("category-title");
-                title.style.paddingLeft = 8 + (category.Depth * 12);
                 if (category.Depth > 0)
                 {
                     title.AddToClassList("muted");
                 }
 
-                Label count = new Label(category.Count.ToString());
-                count.AddToClassList("category-count");
+                row.Add(twisty);
                 row.Add(title);
-                row.Add(count);
-                string key = category.Key;
+                if (category.HasPage)
+                {
+                    Label badge = new Label("화면");
+                    badge.AddToClassList("category-badge");
+                    badge.tooltip = "이 분류를 고르면 전용 화면이 보입니다.";
+                    row.Add(badge);
+                }
+
+                if (category.Count > 0 || !category.HasPage)
+                {
+                    Label count = new Label(category.Count.ToString());
+                    count.AddToClassList("category-count");
+                    row.Add(count);
+                }
+
                 row.RegisterCallback<ClickEvent>(_ => ChangeMenuState(() => _model.Category = key));
                 _categories.Add(row);
             }
@@ -157,7 +225,7 @@ namespace Lumera.ZRay.Editor
             _list.Clear();
             _valueRows.Clear();
             IReadOnlyList<MenuEntry> entries = _model.Entries;
-            if (entries.Count == 0)
+            if (entries.Count == 0 && _shownPageOrNull == null)
             {
                 Label empty = new Label(_model.IsSearching ? $"'{_model.Query}'와 일치하는 치트가 없습니다." : "여기에 보일 치트가 없습니다.");
                 empty.AddToClassList("empty");

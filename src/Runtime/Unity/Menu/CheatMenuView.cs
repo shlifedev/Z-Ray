@@ -11,6 +11,7 @@ namespace Lumera.ZRay
     {
         private const float POLL_SECONDS = 0.25f;
         private const float PICKER_GAP = 2.0f;
+        private const float PAGE_MAX_SHARE = 0.65f;
 
         [SerializeField] private KeyFilteredInputField _search = null;
         [SerializeField] private Button _close = null;
@@ -53,12 +54,16 @@ namespace Lumera.ZRay
         private CheatDefinition _pickerDefinitionOrNull;
         private int _pickerParameterIndex;
         private bool _bPickerApplying;
+        private ZRayPageOverlay _pageOverlay;
+        private RectTransform _listRect;
+        private RectTransform _pageSlot;
+        private float _listTop;
 
         public void Initialize(ZRayHost host, ZRayCanvas canvas)
         {
             _host = host;
             _canvas = canvas;
-            _model = new CheatMenuModel(host.Registry, host.Favorites, host.History, host.Drafts, host.MenuState);
+            _model = new CheatMenuModel(host.Registry, host.Favorites, host.History, host.Drafts, host.MenuState, host.Pages);
             _confirm = new InputAction("Confirm", InputActionType.Button);
             _confirm.AddBinding("<Keyboard>/space");
             _confirm.AddBinding("<Keyboard>/enter");
@@ -76,6 +81,16 @@ namespace Lumera.ZRay
             {
                 _picker.Initialize(canvas, OnPickerChanged, OnPickerReleased, ClosePicker);
             }
+
+            _listRect = (RectTransform)_listScroll.transform;
+            _listTop = _listRect.offsetMax.y;
+            GameObject slot = new GameObject("PageSlot", typeof(RectTransform));
+            _pageSlot = (RectTransform)slot.transform;
+            _pageSlot.SetParent(_listRect.parent, false);
+            _pageSlot.anchorMin = new Vector2(0.0f, 1.0f);
+            _pageSlot.anchorMax = new Vector2(1.0f, 1.0f);
+            _pageSlot.pivot = new Vector2(0.5f, 1.0f);
+            _pageOverlay = new ZRayPageOverlay(canvas.transform, canvas, canvas.SortingOrder + 1);
         }
 
         public void Open()
@@ -100,6 +115,7 @@ namespace Lumera.ZRay
             HidePopup();
             ClosePicker();
             _search.DeactivateInputField();
+            _pageOverlay.Show(null);
             gameObject.SetActive(false);
         }
 
@@ -401,8 +417,38 @@ namespace Lumera.ZRay
             }
         }
 
+        private void LateUpdate()
+        {
+            UpdatePageLayout();
+        }
+
+        private void UpdatePageLayout()
+        {
+            bool bPage = _pageOverlay.IsShown;
+            bool bHasCheats = _model.Entries.Count > 0;
+            float areaHeight = ((RectTransform)_listRect.parent).rect.height + _listTop - _listRect.offsetMin.y;
+            float pageHeight = 0.0f;
+            if (bPage)
+            {
+                float roomAboveCheats = Mathf.Max(areaHeight * PAGE_MAX_SHARE, areaHeight - _listContent.sizeDelta.y);
+                pageHeight = bHasCheats ? Mathf.Min(_pageOverlay.ContentHeight, roomAboveCheats) : areaHeight;
+                pageHeight = Mathf.Ceil(Mathf.Max(0.0f, pageHeight));
+            }
+
+            if (!Mathf.Approximately(_listRect.offsetMax.y, _listTop - pageHeight))
+            {
+                _listRect.offsetMax = new Vector2(_listRect.offsetMax.x, _listTop - pageHeight);
+            }
+
+            _listScroll.gameObject.SetActive(!bPage || bHasCheats);
+            _pageSlot.offsetMin = new Vector2(_listRect.offsetMin.x, _listTop - pageHeight);
+            _pageSlot.offsetMax = new Vector2(_listRect.offsetMax.x, _listTop);
+            _pageOverlay.Place(_pageSlot, _canvas.Scale);
+        }
+
         private void OnDestroy()
         {
+            _pageOverlay?.Dispose();
             _confirm?.Dispose();
             _tab?.Dispose();
             _shift?.Dispose();
@@ -487,6 +533,8 @@ namespace Lumera.ZRay
             HidePopup();
             RenderCategories();
             RenderEntries(highlighted);
+            _pageOverlay.Show(_model.PageOrNull);
+            _empty.gameObject.SetActive(_model.Entries.Count == 0 && !_pageOverlay.IsShown);
             if (_pickerDefinitionOrNull != null && FindPickerWidgetOrNull(out _) == null)
             {
                 ClosePicker();
@@ -508,7 +556,7 @@ namespace Lumera.ZRay
 
                 CategoryRowView row = _categoryRows[index];
                 row.gameObject.SetActive(true);
-                row.Set(categories[index], categories[index].Key == _model.Category, OnCategoryClicked);
+                row.Set(categories[index], categories[index].Key == _model.Category, OnCategoryClicked, OnCategoryToggled);
             }
 
             for (int index = categories.Count; index < _categoryRows.Count; index++)
@@ -527,6 +575,13 @@ namespace Lumera.ZRay
             Rebuild();
             _listScroll.verticalNormalizedPosition = 1.0f;
             _bFocusPending = true;
+        }
+
+        private void OnCategoryToggled(string key)
+        {
+            _model.ToggleCategoryCollapsed(key);
+            _host.SaveMenuState();
+            Rebuild();
         }
 
         private void OnHeaderClicked(string key)
