@@ -41,9 +41,8 @@ namespace Lumera.ZRay
             _label.text = category.Key == CheatMenuModel.FAVORITES_KEY ? "★ " + category.Title : category.Title;
             _label.margin = new Vector4(indent + TWISTY_WIDTH, 0.0f, 0.0f, 0.0f);
             _label.color = bSelected ? ZRayTheme.TEXT : (category.Depth == 0 ? ZRayTheme.TEXT : ZRayTheme.MUTED);
-            bool bPageOnly = category.HasPage && category.Count == 0;
-            _count.text = bPageOnly ? PAGE_BADGE : category.Count.ToString();
-            _count.color = category.HasPage ? ZRayTheme.ACCENT : ZRayTheme.MUTED;
+            _count.text = category.IsPage ? PAGE_BADGE : category.Count.ToString();
+            _count.color = category.IsPage ? ZRayTheme.ACCENT : ZRayTheme.MUTED;
             _button.image.color = bSelected ? ZRayTheme.ROW_SELECTED : ZRayTheme.TRANSPARENT;
             _marker.enabled = bSelected;
             if (_twisty != null)

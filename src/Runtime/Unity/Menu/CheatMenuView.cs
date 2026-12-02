@@ -11,7 +11,6 @@ namespace Lumera.ZRay
     {
         private const float POLL_SECONDS = 0.25f;
         private const float PICKER_GAP = 2.0f;
-        private const float PAGE_MAX_SHARE = 0.65f;
 
         [SerializeField] private KeyFilteredInputField _search = null;
         [SerializeField] private Button _close = null;
@@ -55,9 +54,7 @@ namespace Lumera.ZRay
         private int _pickerParameterIndex;
         private bool _bPickerApplying;
         private ZRayPageOverlay _pageOverlay;
-        private RectTransform _listRect;
         private RectTransform _pageSlot;
-        private float _listTop;
 
         public void Initialize(ZRayHost host, ZRayCanvas canvas)
         {
@@ -82,14 +79,15 @@ namespace Lumera.ZRay
                 _picker.Initialize(canvas, OnPickerChanged, OnPickerReleased, ClosePicker);
             }
 
-            _listRect = (RectTransform)_listScroll.transform;
-            _listTop = _listRect.offsetMax.y;
+            RectTransform listRect = (RectTransform)_listScroll.transform;
             GameObject slot = new GameObject("PageSlot", typeof(RectTransform));
             _pageSlot = (RectTransform)slot.transform;
-            _pageSlot.SetParent(_listRect.parent, false);
-            _pageSlot.anchorMin = new Vector2(0.0f, 1.0f);
-            _pageSlot.anchorMax = new Vector2(1.0f, 1.0f);
-            _pageSlot.pivot = new Vector2(0.5f, 1.0f);
+            _pageSlot.SetParent(listRect.parent, false);
+            _pageSlot.anchorMin = listRect.anchorMin;
+            _pageSlot.anchorMax = listRect.anchorMax;
+            _pageSlot.pivot = listRect.pivot;
+            _pageSlot.offsetMin = listRect.offsetMin;
+            _pageSlot.offsetMax = listRect.offsetMax;
             _pageOverlay = new ZRayPageOverlay(canvas.transform, canvas, canvas.SortingOrder + 1);
         }
 
@@ -425,25 +423,15 @@ namespace Lumera.ZRay
         private void UpdatePageLayout()
         {
             bool bPage = _pageOverlay.IsShown;
-            bool bHasCheats = _model.Entries.Count > 0;
-            float areaHeight = ((RectTransform)_listRect.parent).rect.height + _listTop - _listRect.offsetMin.y;
-            float pageHeight = 0.0f;
+            if (_listScroll.gameObject.activeSelf == bPage)
+            {
+                _listScroll.gameObject.SetActive(!bPage);
+            }
+
             if (bPage)
             {
-                float roomAboveCheats = Mathf.Max(areaHeight * PAGE_MAX_SHARE, areaHeight - _listContent.sizeDelta.y);
-                pageHeight = bHasCheats ? Mathf.Min(_pageOverlay.ContentHeight, roomAboveCheats) : areaHeight;
-                pageHeight = Mathf.Ceil(Mathf.Max(0.0f, pageHeight));
+                _pageOverlay.Place(_pageSlot, _canvas.Scale);
             }
-
-            if (!Mathf.Approximately(_listRect.offsetMax.y, _listTop - pageHeight))
-            {
-                _listRect.offsetMax = new Vector2(_listRect.offsetMax.x, _listTop - pageHeight);
-            }
-
-            _listScroll.gameObject.SetActive(!bPage || bHasCheats);
-            _pageSlot.offsetMin = new Vector2(_listRect.offsetMin.x, _listTop - pageHeight);
-            _pageSlot.offsetMax = new Vector2(_listRect.offsetMax.x, _listTop);
-            _pageOverlay.Place(_pageSlot, _canvas.Scale);
         }
 
         private void OnDestroy()

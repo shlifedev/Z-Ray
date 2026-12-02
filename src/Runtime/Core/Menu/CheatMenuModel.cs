@@ -9,7 +9,7 @@ namespace Lumera.ZRay
         public string Title { get; }
         public int Depth { get; }
         public int Count { get; }
-        public bool HasPage { get; }
+        public bool IsPage { get; }
         public bool HasChildren { get; }
         public bool IsCollapsed { get; }
 
@@ -18,13 +18,13 @@ namespace Lumera.ZRay
         {
         }
 
-        public MenuCategory(string key, string title, int depth, int count, bool bHasPage, bool bHasChildren, bool bCollapsed)
+        public MenuCategory(string key, string title, int depth, int count, bool bPage, bool bHasChildren, bool bCollapsed)
         {
             Key = key;
             Title = title;
             Depth = depth;
             Count = count;
-            HasPage = bHasPage;
+            IsPage = bPage;
             HasChildren = bHasChildren;
             IsCollapsed = bCollapsed;
         }
@@ -66,13 +66,14 @@ namespace Lumera.ZRay
         public const string FAVORITES_KEY = "\u0001favorites";
         public const string RECENT_KEY = "\u0001recent";
         public const string PROPERTIES_KEY = "\u0001properties";
+        public const string PAGE_KEY_PREFIX = "\u0001page:";
         public const string ALL_TITLE = "전체";
         public const string FAVORITES_TITLE = "즐겨찾기";
         public const string RECENT_TITLE = "최근 사용";
         public const string PROPERTIES_TITLE = "프로퍼티";
 
         private static readonly Comparison<KeyValuePair<int, CheatDefinition>> RANK_ORDER = static (left, right) => left.Key.CompareTo(right.Key);
-        private static readonly Comparison<string> PATH_ORDER = ComparePaths;
+        private static readonly Comparison<TreeNode> NODE_ORDER = CompareNodes;
 
         private readonly CheatRegistry _registry;
         private readonly FavoriteSet _favorites;
@@ -80,7 +81,8 @@ namespace Lumera.ZRay
         private readonly List<MenuCategory> _categories = new List<MenuCategory>();
         private readonly List<MenuEntry> _entries = new List<MenuEntry>();
         private readonly List<CheatDefinition> _shown = new List<CheatDefinition>();
-        private readonly List<string> _paths = new List<string>();
+        private readonly List<TreeNode> _nodes = new List<TreeNode>();
+        private readonly HashSet<string> _nodeKeys = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<KeyValuePair<int, CheatDefinition>> _ranked = new List<KeyValuePair<int, CheatDefinition>>();
         private readonly HashSet<string> _expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly CheatDraftStore _drafts;
@@ -160,8 +162,9 @@ namespace Lumera.ZRay
             _stateVersion = _state.Version;
             _pagesVersion = pagesVersion;
             BuildCategories();
-            BuildEntries();
-            _pageOrNull = IsSearching ? null : _pagesOrNull?.FindOrNull(_category);
+            MenuPage? selectedPageOrNull = _category.StartsWith(PAGE_KEY_PREFIX, StringComparison.Ordinal) ? _pagesOrNull?.FindOrNull(_category.Substring(PAGE_KEY_PREFIX.Length)) : null;
+            BuildEntries(selectedPageOrNull);
+            _pageOrNull = IsSearching ? null : selectedPageOrNull;
             Version++;
             return true;
         }
@@ -239,6 +242,11 @@ namespace Lumera.ZRay
             return CheatExecutor.BuildLine(definition, new[] { value });
         }
 
+        public static string GetPageKey(MenuPage page)
+        {
+            return PAGE_KEY_PREFIX + page.Path;
+        }
+
         public static bool IsInCategory(CheatDefinition definition, string path)
         {
             string category = definition.Category;
@@ -249,7 +257,8 @@ namespace Lumera.ZRay
         private void BuildCategories()
         {
             IReadOnlyList<CheatDefinition> definitions = _registry.Definitions;
-            _paths.Clear();
+            _nodes.Clear();
+            _nodeKeys.Clear();
             int total = 0;
             for (int index = 0; index < definitions.Count; index++)
             {
@@ -259,21 +268,31 @@ namespace Lumera.ZRay
                 }
 
                 total++;
-                AddPathWithParents(definitions[index].Category);
+                AddCategoryWithParents(definitions[index].Category);
             }
 
             if (_pagesOrNull != null)
             {
                 IReadOnlyList<MenuPage> pages = _pagesOrNull.Pages;
-                for (int index = 0; index < pages.Count; index++)
+                for (int index = pages.Count - 1; index >= 0; index--)
                 {
-                    AddPathWithParents(pages[index].Category);
+                    MenuPage page = pages[index];
+                    if (!_nodeKeys.Add(GetPageKey(page)))
+                    {
+                        continue;
+                    }
+
+                    _nodes.Add(new TreeNode(page.Path, page));
+                    if (page.Category.Length > 0)
+                    {
+                        AddCategoryWithParents(page.Category);
+                    }
                 }
             }
 
-            _paths.Sort(PATH_ORDER);
+            _nodes.Sort(NODE_ORDER);
             _category = _state.Category;
-            if (_category != ALL_KEY && _category != FAVORITES_KEY && _category != RECENT_KEY && _category != PROPERTIES_KEY && !_paths.Contains(_category))
+            if (_category != ALL_KEY && _category != FAVORITES_KEY && _category != RECENT_KEY && _category != PROPERTIES_KEY && !_nodeKeys.Contains(_category))
             {
                 _category = ALL_KEY;
             }
@@ -284,9 +303,10 @@ namespace Lumera.ZRay
             _categories.Add(new MenuCategory(RECENT_KEY, RECENT_TITLE, 0, CountShown(_history.RecentCheatIds)));
             _categories.Add(new MenuCategory(PROPERTIES_KEY, PROPERTIES_TITLE, 0, CountProperties()));
             string? collapsedOrNull = null;
-            for (int index = 0; index < _paths.Count; index++)
+            for (int index = 0; index < _nodes.Count; index++)
             {
-                string path = _paths[index];
+                TreeNode node = _nodes[index];
+                string path = node.Path;
                 if (collapsedOrNull != null && IsUnder(path, collapsedOrNull))
                 {
                     continue;
@@ -304,33 +324,39 @@ namespace Lumera.ZRay
                     }
                 }
 
-                bool bHasChildren = index + 1 < _paths.Count && IsUnder(_paths[index + 1], path);
+                string title = path.Substring(nameStart);
+                if (node.PageOrNull != null)
+                {
+                    _categories.Add(new MenuCategory(GetPageKey(node.PageOrNull), title, depth, 0, true, false, false));
+                    continue;
+                }
+
+                bool bHasChildren = index + 1 < _nodes.Count && IsUnder(_nodes[index + 1].Path, path);
                 bool bCollapsed = bHasChildren && _state.IsCategoryCollapsed(path);
                 if (bCollapsed)
                 {
                     collapsedOrNull = path;
                 }
 
-                bool bHasPage = _pagesOrNull?.FindOrNull(path) != null;
-                _categories.Add(new MenuCategory(path, path.Substring(nameStart), depth, CountInCategory(path), bHasPage, bHasChildren, bCollapsed));
+                _categories.Add(new MenuCategory(path, title, depth, CountInCategory(path), false, bHasChildren, bCollapsed));
             }
         }
 
-        private void AddPathWithParents(string path)
+        private void AddCategoryWithParents(string path)
         {
             for (int slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
             {
-                AddPath(path.Substring(0, slash));
+                AddCategory(path.Substring(0, slash));
             }
 
-            AddPath(path);
+            AddCategory(path);
         }
 
-        private void AddPath(string path)
+        private void AddCategory(string path)
         {
-            if (!_paths.Contains(path))
+            if (_nodeKeys.Add(path))
             {
-                _paths.Add(path);
+                _nodes.Add(new TreeNode(path, null));
             }
         }
 
@@ -339,26 +365,49 @@ namespace Lumera.ZRay
             return path.Length > parent.Length && path[parent.Length] == '/' && path.StartsWith(parent, StringComparison.Ordinal);
         }
 
-        private static int ComparePaths(string left, string right)
+        private static int CompareNodes(TreeNode left, TreeNode right)
         {
-            int length = Math.Min(left.Length, right.Length);
+            int length = Math.Min(left.Path.Length, right.Path.Length);
             for (int index = 0; index < length; index++)
             {
-                char leftChar = left[index] == '/' ? '\0' : left[index];
-                char rightChar = right[index] == '/' ? '\0' : right[index];
+                char leftChar = left.Path[index] == '/' ? '\0' : left.Path[index];
+                char rightChar = right.Path[index] == '/' ? '\0' : right.Path[index];
                 if (leftChar != rightChar)
                 {
                     return leftChar.CompareTo(rightChar);
                 }
             }
 
-            return left.Length.CompareTo(right.Length);
+            if (left.Path.Length != right.Path.Length)
+            {
+                return left.Path.Length.CompareTo(right.Path.Length);
+            }
+
+            return (left.PageOrNull != null).CompareTo(right.PageOrNull != null);
         }
 
-        private void BuildEntries()
+        private readonly struct TreeNode
+        {
+            public string Path { get; }
+            public MenuPage? PageOrNull { get; }
+
+            public TreeNode(string path, MenuPage? pageOrNull)
+            {
+                Path = path;
+                PageOrNull = pageOrNull;
+            }
+        }
+
+        private void BuildEntries(MenuPage? selectedPageOrNull)
         {
             _entries.Clear();
             _shown.Clear();
+            if (selectedPageOrNull != null && !IsSearching)
+            {
+                return;
+            }
+
+            string scope = selectedPageOrNull != null ? selectedPageOrNull.Category : _category;
             if (_category == FAVORITES_KEY)
             {
                 CollectShown(_favorites.Ids, _shown);
@@ -383,7 +432,7 @@ namespace Lumera.ZRay
                 IReadOnlyList<CheatDefinition> definitions = _registry.Definitions;
                 for (int index = 0; index < definitions.Count; index++)
                 {
-                    if (definitions[index].IsShownInMenu && IsInCategory(definitions[index], _category))
+                    if (definitions[index].IsShownInMenu && IsInCategory(definitions[index], scope))
                     {
                         _shown.Add(definitions[index]);
                     }

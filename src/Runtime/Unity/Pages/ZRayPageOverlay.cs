@@ -6,9 +6,7 @@ namespace Lumera.ZRay
 {
     internal sealed class ZRayPageOverlay : IDisposable
     {
-        private const float MIN_HEIGHT = 48.0f;
         private const float SCROLLER_WIDTH = 6.0f;
-        private const float FRAME_BORDER = 1.0f;
 
         private readonly GameObject _gameObject;
         private readonly PanelSettings _settings;
@@ -19,7 +17,6 @@ namespace Lumera.ZRay
         private MenuPage _shownOrNull;
 
         public bool IsShown => _scroll.childCount > 0;
-        public float ContentHeight => Mathf.Max(MIN_HEIGHT, Mathf.Ceil(_scroll.contentContainer.layout.height + FRAME_BORDER));
 
         public ZRayPageOverlay(Transform parent, ZRayCanvas canvas, int sortingOrder)
         {
@@ -60,8 +57,6 @@ namespace Lumera.ZRay
             _frame.style.position = Position.Absolute;
             _frame.style.overflow = Overflow.Hidden;
             _frame.style.backgroundColor = ZRayTheme.SURFACE;
-            _frame.style.borderBottomWidth = FRAME_BORDER;
-            _frame.style.borderBottomColor = ZRayTheme.BORDER;
             _frame.style.display = DisplayStyle.None;
             _scroll = new ScrollView(ScrollViewMode.Vertical);
             _scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
@@ -164,12 +159,12 @@ namespace Lumera.ZRay
             try
             {
                 VisualElement viewOrNull = page.CreateView();
-                return viewOrNull ?? new Label($"{page.Category} 화면이 아무것도 만들지 않았습니다.");
+                return viewOrNull ?? new Label($"{page.Path} 화면이 아무것도 만들지 않았습니다.");
             }
             catch (Exception exception)
             {
                 Debug.LogException(exception);
-                return new Label($"{page.Category} 화면을 만들지 못했습니다: {exception.Message}");
+                return new Label($"{page.Path} 화면을 만들지 못했습니다: {exception.Message}");
             }
         }
     }

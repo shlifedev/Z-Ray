@@ -22,11 +22,11 @@ namespace Lumera.ZRay
             return new Registration(this, page);
         }
 
-        public MenuPage? FindOrNull(string category)
+        public MenuPage? FindOrNull(string path)
         {
             for (int index = _pages.Count - 1; index >= 0; index--)
             {
-                if (_pages[index].Category == category)
+                if (_pages[index].Path == path)
                 {
                     return _pages[index];
                 }

@@ -204,16 +204,11 @@
 }
 
 .zray .page-area {
-    flex-grow: 0;
-    flex-shrink: 1;
+    flex-grow: 1;
     min-height: 0;
-    max-height: 65%;
     background-color: rgb(13, 16, 22);
     color: rgb(244, 247, 252);
-    border-bottom-width: 1px;
-    border-bottom-color: rgb(66, 78, 100);
 }
-.zray .page-area.page-only { flex-grow: 1; max-height: none; border-bottom-width: 0; }
 
 .zray .list-area { flex-grow: 1; min-width: 0; background-color: var(--zray-surface); }
 .zray .search-row {

@@ -148,22 +148,20 @@ namespace Lumera.ZRay.Editor
             }
 
             bool bShown = _pageArea.childCount > 0;
-            bool bHasCheats = _model != null && _model.Entries.Count > 0;
             _pageArea.style.display = bShown ? DisplayStyle.Flex : DisplayStyle.None;
-            _pageArea.EnableInClassList("page-only", bShown && !bHasCheats);
-            _list.style.display = !bShown || bHasCheats ? DisplayStyle.Flex : DisplayStyle.None;
+            _list.style.display = bShown ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
         private static VisualElement CreatePageViewOrError(ZRayPage page)
         {
             try
             {
-                return page.CreateView() ?? new Label($"{page.Category} 화면이 아무것도 만들지 않았습니다.");
+                return page.CreateView() ?? new Label($"{page.Path} 화면이 아무것도 만들지 않았습니다.");
             }
             catch (System.Exception exception)
             {
                 Debug.LogException(exception);
-                Label error = new Label($"{page.Category} 화면을 만들지 못했습니다: {exception.Message}");
+                Label error = new Label($"{page.Path} 화면을 만들지 못했습니다: {exception.Message}");
                 error.AddToClassList("empty");
                 return error;
             }
@@ -200,15 +198,14 @@ namespace Lumera.ZRay.Editor
 
                 row.Add(twisty);
                 row.Add(title);
-                if (category.HasPage)
+                if (category.IsPage)
                 {
                     Label badge = new Label("화면");
                     badge.AddToClassList("category-badge");
-                    badge.tooltip = "이 분류를 고르면 전용 화면이 보입니다.";
+                    badge.tooltip = "고르면 치트 목록 대신 이 화면이 보입니다.";
                     row.Add(badge);
                 }
-
-                if (category.Count > 0 || !category.HasPage)
+                else
                 {
                     Label count = new Label(category.Count.ToString());
                     count.AddToClassList("category-count");

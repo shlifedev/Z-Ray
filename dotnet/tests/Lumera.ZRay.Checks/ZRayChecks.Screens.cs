@@ -396,7 +396,7 @@ internal static partial class ZRayChecks
 
     private sealed class TestPage : MenuPage
     {
-        public TestPage(string category) : base(category)
+        public TestPage(string category, string name) : base(category, name)
         {
         }
     }
@@ -410,59 +410,106 @@ internal static partial class ZRayChecks
         model.Refresh();
         Check(model.PageOrNull == null && FindCategory(model, "디버그").Depth < 0, "화면이 없으면 분류도 없다.");
 
-        TestPage buff = new TestPage("디버그/버프");
+        TestPage buff = new TestPage("디버그/버프", "버프 보기");
+        string buffKey = CheatMenuModel.GetPageKey(buff);
         IDisposable buffRegistration = pages.Register(buff);
-        Check(model.Refresh() && FindCategory(model, "디버그").Depth == 0 && FindCategory(model, "디버그/버프").HasPage && FindCategory(model, "디버그/버프").Count == 0,
-            "치트가 없어도 화면을 등록하면 그 분류와 부모 분류가 생긴다.");
+        Check(buff.Path == "디버그/버프/버프 보기" && buffKey != buff.Path, "화면의 경로는 분류 밑에 이름을 붙인 것이고, 고르는 key는 분류 경로와 겹치지 않는다.");
+        Check(model.Refresh() && FindCategory(model, "디버그").Depth == 0 && FindCategory(model, "디버그/버프") is { Depth: 1, IsPage: false, HasChildren: true },
+            "치트가 없어도 화면을 등록하면 화면을 둔 분류와 그 부모 분류가 생긴다.");
+        Check(FindCategory(model, buffKey) is { Depth: 2, IsPage: true, Title: "버프 보기", Count: 0, HasChildren: false }
+            && IndexOfCategory(model, buffKey) == IndexOfCategory(model, "디버그/버프") + 1,
+            "화면은 자기 이름으로 분류 바로 밑에 한 줄을 차지한다.");
+        model.Category = buffKey;
+        Check(model.Refresh() && model.PageOrNull == buff && model.Entries.Count == 0, "화면 줄을 고르면 그 화면만 준다.");
         model.Category = "디버그/버프";
-        Check(model.Refresh() && model.PageOrNull == buff && model.Entries.Count == 0, "화면 분류를 고르면 그 화면을 준다.");
-        model.Query = "골드";
-        Check(model.Refresh() && model.PageOrNull == null, "검색 중에는 화면을 보이지 않는다.");
-        model.Query = "";
+        Check(model.Refresh() && model.PageOrNull == null, "화면을 둔 분류를 고르면 화면을 주지 않는다.");
 
-        TestPage world = new TestPage("월드");
-        IDisposable worldRegistration = pages.Register(world);
+        TestPage clock = new TestPage("월드", "시계");
+        string clockKey = CheatMenuModel.GetPageKey(clock);
+        IDisposable clockRegistration = pages.Register(clock);
         model.Category = "월드";
-        Check(model.Refresh() && model.PageOrNull == world && FindGroup(model, "월드") >= 0, "치트가 있는 분류에 화면을 달면 화면과 치트를 같이 준다.");
-        worldRegistration.Dispose();
-        Check(model.Refresh() && model.PageOrNull == null && model.Category == "월드", "화면을 떼면 치트만 남는다.");
+        Check(model.Refresh() && model.PageOrNull == null && FindGroup(model, "월드") >= 0 && FindCategory(model, clockKey).IsPage,
+            "치트가 있는 분류에 화면을 달아도 그 분류는 치트만 준다.");
+        int worldCount = FindCategory(model, "월드").Count;
+        model.Category = clockKey;
+        Check(model.Refresh() && model.PageOrNull == clock && model.Entries.Count == 0 && FindCategory(model, "월드").Count == worldCount,
+            "화면 줄은 치트를 섞지 않고, 분류의 치트 개수에도 들지 않는다.");
+        model.Query = "속성";
+        Check(model.Refresh() && model.PageOrNull == null && model.Entries.Count > 0, "화면 줄에서 검색하면 화면을 내리고 그 화면을 둔 분류에서 찾는다.");
+        model.Query = "골드";
+        Check(model.Refresh() && model.PageOrNull == null && model.Entries.Count == 0, "화면을 둔 분류 밖의 치트는 찾지 않는다.");
+        model.Query = "";
+        Check(model.Refresh() && model.PageOrNull == clock, "검색을 지우면 화면이 돌아온다.");
+        clockRegistration.Dispose();
+        Check(model.Refresh() && model.PageOrNull == null && model.Category == CheatMenuModel.ALL_KEY && state.Category == clockKey,
+            "화면이 사라지면 전체를 보이되 고른 줄은 잊지 않는다.");
+        clockRegistration = pages.Register(new TestPage("월드", "시계"));
+        Check(model.Refresh() && model.Category == clockKey && model.PageOrNull != null, "같은 자리에 같은 이름의 화면이 다시 등록되면 그 화면으로 돌아간다.");
 
-        model.Category = "디버그/버프";
+        TestPage top = new TestPage("", "혼자 있는 화면");
+        pages.Register(top);
+        Check(model.Refresh() && FindCategory(model, CheatMenuModel.GetPageKey(top)) is { Depth: 0, IsPage: true }, "분류를 비우면 화면이 맨 위 단계에 온다.");
+        TestPage newer = new TestPage("디버그/버프", "버프 보기");
+        pages.Register(newer);
+        model.Category = buffKey;
+        Check(model.Refresh() && model.PageOrNull == newer && CountCategories(model, buffKey) == 1, "같은 경로에 화면을 또 등록하면 줄은 하나고 나중 것이 보인다.");
         buffRegistration.Dispose();
-        Check(model.Refresh() && model.Category == CheatMenuModel.ALL_KEY && state.Category == "디버그/버프", "화면 분류가 사라지면 전체를 보이되 고른 분류는 잊지 않는다.");
-        buffRegistration = pages.Register(new TestPage("디버그/버프"));
-        Check(model.Refresh() && model.Category == "디버그/버프" && model.PageOrNull != null, "같은 분류의 화면이 다시 등록되면 그 화면으로 돌아간다.");
 
-        bool bThrew = false;
+        Check(Throws(() => new TestPage("/버프", "보기")), "분류가 '/'로 시작하면 받지 않는다.");
+        Check(Throws(() => new TestPage("버프", "")) && Throws(() => new TestPage("버프", "  ")), "화면 이름은 꼭 있어야 한다.");
+        Check(Throws(() => new TestPage("버프", "보기/둘")), "화면 이름에는 '/'를 쓸 수 없다.");
+    }
+
+    private static bool Throws(Action action)
+    {
         try
         {
-            new TestPage("/버프");
+            action();
         }
         catch (ArgumentException)
         {
-            bThrew = true;
+            return true;
         }
 
-        Check(bThrew, "분류 이름이 '/'로 시작하면 받지 않는다.");
+        return false;
+    }
+
+    private static int CountCategories(CheatMenuModel model, string key)
+    {
+        int count = 0;
+        foreach (MenuCategory category in model.Categories)
+        {
+            if (category.Key == key)
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     private static void CheckCategoryTree()
     {
         Fixture fixture = new Fixture();
         MenuPageRegistry pages = new MenuPageRegistry();
-        pages.Register(new TestPage("플레이어 기록"));
+        TestPage summary = new TestPage("플레이어", "흐름");
+        pages.Register(summary);
+        pages.Register(new TestPage("플레이어 기록", "보기"));
         CheatMenuState state = new CheatMenuState();
         CheatMenuModel model = new CheatMenuModel(fixture.Registry, new FavoriteSet(), fixture.History, null, state, pages);
         model.Refresh();
         int player = IndexOfCategory(model, "플레이어");
-        Check(IndexOfCategory(model, "플레이어/재화") == player + 1 && IndexOfCategory(model, "플레이어 기록") == player + 2,
-            "자식 분류는 이름이 비슷한 다른 분류보다 먼저 부모 바로 밑에 온다.");
+        string summaryKey = CheatMenuModel.GetPageKey(summary);
+        Check(IndexOfCategory(model, "플레이어/재화") == player + 1 && IndexOfCategory(model, summaryKey) == player + 2 && IndexOfCategory(model, "플레이어 기록") == player + 3,
+            "자식 분류와 화면은 이름이 비슷한 다른 분류보다 먼저 부모 바로 밑에 온다.");
         Check(model.Categories[player].HasChildren && !model.Categories[player].IsCollapsed && !model.Categories[player + 1].HasChildren, "자식이 있는 분류만 접을 수 있다.");
+        Check(model.Categories[player + 2].IsPage && !model.Categories[player + 2].HasChildren && model.Categories[player + 3].HasChildren, "화면 줄은 접을 것이 없고, 화면만 둔 분류는 접을 수 있다.");
 
         int expandedCount = model.Categories[player].Count;
         model.ToggleCategoryCollapsed("플레이어");
-        Check(model.Refresh() && model.Categories[player].IsCollapsed && IndexOfCategory(model, "플레이어/재화") < 0 && IndexOfCategory(model, "플레이어 기록") == player + 1,
-            "접은 분류의 자식은 목록에서 빠지고, 다른 분류는 그대로다.");
+        Check(model.Refresh() && model.Categories[player].IsCollapsed && IndexOfCategory(model, "플레이어/재화") < 0 && IndexOfCategory(model, summaryKey) < 0
+            && IndexOfCategory(model, "플레이어 기록") == player + 1,
+            "접은 분류의 자식 분류와 화면은 목록에서 빠지고, 다른 분류는 그대로다.");
         Check(model.Categories[player].Count == expandedCount && expandedCount > FindCategory(model, "플레이어 기록").Count, "접어도 개수는 자식 분류의 치트까지 센다.");
 
         MemoryStore store = new MemoryStore();
