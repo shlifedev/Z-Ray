@@ -14,6 +14,8 @@ namespace Lumera.ZRay.Editor
 
         private readonly ScrollView _categories = new ScrollView();
         private readonly ToolbarSearchField _search = new ToolbarSearchField();
+        private readonly PlayerPrefsStore _store = new PlayerPrefsStore();
+        private readonly VisualElement _searchRow = new VisualElement();
         private readonly ScrollView _pageArea = new ScrollView(ScrollViewMode.Vertical);
         private readonly ScrollView _list = new ScrollView();
         private readonly Label _footer = new Label();
@@ -21,6 +23,7 @@ namespace Lumera.ZRay.Editor
         private readonly StringBuilder _builder = new StringBuilder();
         private ZRayHost _hostOrNull;
         private CheatMenuModel _model;
+        private CheatMenuState _state;
         private int _shownVersion = -1;
         private double _nextPollAt;
         private MenuPage _shownPageOrNull;
@@ -43,20 +46,19 @@ namespace Lumera.ZRay.Editor
 
             VisualElement listArea = new VisualElement();
             listArea.AddToClassList("list-area");
-            VisualElement searchRow = new VisualElement();
-            searchRow.AddToClassList("search-row");
+            _searchRow.AddToClassList("search-row");
             _search.AddToClassList("search");
             _search.style.flexGrow = 1.0f;
             _search.style.flexShrink = 1.0f;
             _search.style.width = StyleKeyword.Auto;
             _search.style.minWidth = 60.0f;
             _search.RegisterValueChangedCallback(evt => Refresh(() => _model.Query = evt.newValue));
-            searchRow.Add(_search);
+            _searchRow.Add(_search);
             Button collapseAll = new Button(ToggleAllGroups) { text = "접기" };
             collapseAll.AddToClassList("collapse-btn");
             collapseAll.style.flexShrink = 0.0f;
-            searchRow.Add(collapseAll);
-            listArea.Add(searchRow);
+            _searchRow.Add(collapseAll);
+            listArea.Add(_searchRow);
             _pageArea.AddToClassList("page-area");
             _pageArea.contentContainer.style.minHeight = Length.Percent(100.0f);
             _pageArea.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
@@ -72,15 +74,24 @@ namespace Lumera.ZRay.Editor
             Root.Add(listArea);
         }
 
-        public void Bind(ZRayHost hostOrNull)
+        public void Bind(ZRayHost hostOrNull, MenuPageRegistry editorPages)
         {
             _hostOrNull = hostOrNull;
-            _model = hostOrNull == null ? null : new CheatMenuModel(hostOrNull.Registry, hostOrNull.Favorites, hostOrNull.History, hostOrNull.Drafts, hostOrNull.MenuState, hostOrNull.Pages);
-            _model?.Refresh();
-            if (_model != null)
+            if (hostOrNull != null)
             {
+                _state = hostOrNull.MenuState;
+                _model = new CheatMenuModel(hostOrNull.Registry, hostOrNull.Favorites, hostOrNull.History, hostOrNull.Drafts, _state, hostOrNull.Pages, editorPages);
                 _model.Query = _search.value;
             }
+            else
+            {
+                _state = new CheatMenuState();
+                _state.Load(_store);
+                _model = new CheatMenuModel(new CheatRegistry(), new FavoriteSet(), new CommandHistory(), null, _state, null, editorPages);
+            }
+
+            _model.Refresh();
+            _searchRow.style.display = hostOrNull == null ? DisplayStyle.None : DisplayStyle.Flex;
 
             _shownVersion = -1;
             _categories.Clear();
@@ -91,11 +102,6 @@ namespace Lumera.ZRay.Editor
 
         public void Tick()
         {
-            if (_model == null)
-            {
-                return;
-            }
-
             _model.Refresh();
             if (_shownVersion != _model.Version)
             {
@@ -117,11 +123,6 @@ namespace Lumera.ZRay.Editor
 
         private void Refresh(System.Action change)
         {
-            if (_model == null)
-            {
-                return;
-            }
-
             change();
             _model.Refresh();
             Render();
@@ -141,9 +142,10 @@ namespace Lumera.ZRay.Editor
             {
                 _shownPageOrNull = pageOrNull;
                 _pageArea.Clear();
-                if (pageOrNull is ZRayPage page)
+                _pageArea.EnableInClassList("editor-page", pageOrNull is ZRayEditorPage);
+                if (pageOrNull is ZRayPage || pageOrNull is ZRayEditorPage)
                 {
-                    _pageArea.Add(CreatePageViewOrError(page));
+                    _pageArea.Add(CreatePageViewOrError(pageOrNull));
                     _pageArea.scrollOffset = Vector2.zero;
                 }
             }
@@ -153,11 +155,12 @@ namespace Lumera.ZRay.Editor
             _list.style.display = bShown ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
-        private static VisualElement CreatePageViewOrError(ZRayPage page)
+        private VisualElement CreatePageViewOrError(MenuPage page)
         {
             try
             {
-                return page.CreateView() ?? new Label($"{page.Path} 화면이 아무것도 만들지 않았습니다.");
+                VisualElement viewOrNull = page is ZRayEditorPage editorPage ? editorPage.CreateView(_hostOrNull) : ((ZRayPage)page).CreateView();
+                return viewOrNull ?? new Label($"{page.Path} 화면이 아무것도 만들지 않았습니다.");
             }
             catch (System.Exception exception)
             {
@@ -171,8 +174,14 @@ namespace Lumera.ZRay.Editor
         private void RenderCategories()
         {
             _categories.Clear();
+            bool bHostless = _hostOrNull == null;
             foreach (MenuCategory category in _model.Categories)
             {
+                if (bHostless && IsBuiltInCategory(category.Key))
+                {
+                    continue;
+                }
+
                 VisualElement row = new VisualElement();
                 row.AddToClassList("category");
                 row.EnableInClassList("selected", category.Key == _model.Category);
@@ -198,6 +207,14 @@ namespace Lumera.ZRay.Editor
                 }
 
                 row.Add(twisty);
+                if (category.IsEditorOnly)
+                {
+                    Label editorMark = new Label("E");
+                    editorMark.AddToClassList("category-editor");
+                    editorMark.tooltip = "에디터 창에만 뜨는 화면입니다. 게임 안 메뉴에는 보이지 않습니다.";
+                    row.Add(editorMark);
+                }
+
                 row.Add(title);
                 if (category.IsPage)
                 {
@@ -206,7 +223,7 @@ namespace Lumera.ZRay.Editor
                     badge.tooltip = "고르면 치트 목록 대신 이 화면이 보입니다.";
                     row.Add(badge);
                 }
-                else
+                else if (!bHostless)
                 {
                     Label count = new Label(category.Count.ToString());
                     count.AddToClassList("category-count");
@@ -225,7 +242,21 @@ namespace Lumera.ZRay.Editor
             IReadOnlyList<MenuEntry> entries = _model.Entries;
             if (entries.Count == 0 && _shownPageOrNull == null)
             {
-                Label empty = new Label(_model.IsSearching ? $"'{_model.Query}'와 일치하는 치트가 없습니다." : "여기에 보일 치트가 없습니다.");
+                string message;
+                if (_model.IsSearching)
+                {
+                    message = $"'{_model.Query}'와 일치하는 치트가 없습니다.";
+                }
+                else if (_hostOrNull == null)
+                {
+                    message = "치트는 플레이 중에 보입니다.";
+                }
+                else
+                {
+                    message = "여기에 보일 치트가 없습니다.";
+                }
+
+                Label empty = new Label(message);
                 empty.AddToClassList("empty");
                 _list.Add(empty);
                 return;
@@ -552,14 +583,23 @@ namespace Lumera.ZRay.Editor
 
         private void ChangeMenuState(System.Action change)
         {
-            if (_model == null)
+            change();
+            if (_hostOrNull != null)
             {
-                return;
+                _hostOrNull.SaveMenuState();
+            }
+            else
+            {
+                _state.Save(_store);
+                PlayerPrefs.Save();
             }
 
-            change();
-            _hostOrNull.SaveMenuState();
             Refresh(() => { });
+        }
+
+        private static bool IsBuiltInCategory(string key)
+        {
+            return key == CheatMenuModel.ALL_KEY || key == CheatMenuModel.FAVORITES_KEY || key == CheatMenuModel.RECENT_KEY || key == CheatMenuModel.PROPERTIES_KEY;
         }
 
         private void ShowFooter(CheatDefinition definition)

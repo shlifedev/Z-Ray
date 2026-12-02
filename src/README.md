@@ -80,6 +80,83 @@ private void BindToggles(VisualElement root, ZRayHost host)
 
 치트 메뉴는 접은 묶음과 왼쪽에서 고른 분류를 PlayerPrefs에 저장한다. 메뉴를 닫았다 열거나 게임을 다시 시작해도 접은 묶음은 접힌 채로, 고른 분류는 그대로 보인다. 게임 안의 메뉴와 에디터의 ZRay 창은 이 상태를 함께 쓴다. 고른 분류의 치트가 아직 등록되지 않았으면 전체를 보이다가, 등록되면 그 분류로 돌아간다.
 
+## 메뉴 화면
+
+치트 목록 대신 UI Toolkit 뷰를 보이는 "화면"을 메뉴에 달 수 있다. 화면은 분류와 이름으로 사이드바에 자기 줄을 얻는다. 분류 `월드`에 이름 `시계`를 주면 `월드` 밑에 `시계` 줄이 생기고, 그 줄을 고르면 치트 목록 대신 뷰만 보인다. 분류는 비우거나 `A/B` 꼴이어야 하고, 이름은 비어 있지 않고 `/`가 없어야 한다.
+
+**런타임 화면**은 게임 안 메뉴와 에디터 창에 모두 뜬다. `ZRayPage`를 상속하고 `host.RegisterPage(page)`로 등록한다. 반환된 `IDisposable`을 해제하면 화면이 사라진다. `CreateView()`는 화면을 고를 때마다 불리므로 뷰의 상태는 화면 객체가 들고 있어야 한다.
+
+```csharp
+#if UNITY_EDITOR || LUMERA_ZRAY
+using System;
+using Lumera.ZRay;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+public sealed class ClockPage : ZRayPage
+{
+    public ClockPage() : base("월드", "시계")
+    {
+    }
+
+    public override VisualElement CreateView()
+    {
+        Label label = new Label();
+        label.schedule.Execute(() => label.text = Time.time.ToString("0.0")).Every(100);
+        return label;
+    }
+}
+
+public sealed class ClockPageInstaller : MonoBehaviour
+{
+    [SerializeField] private ZRayHost _host;
+
+    private IDisposable _registration;
+
+    private void Start()
+    {
+        _registration = _host.RegisterPage(new ClockPage());
+    }
+
+    private void OnDestroy()
+    {
+        _registration?.Dispose();
+    }
+}
+#endif
+```
+
+**에디터 화면**은 ZRay 에디터 창(Shift+F1)에만 뜬다. 게임 안 메뉴에는 보이지 않고, 사이드바에서 제목 왼쪽에 `E` 표시가 붙는다. `ZRayEditorPage`를 상속해 Editor 폴더나 `Lumera.ZRay.Editor`를 참조하는 Editor asmdef에 두면 등록 없이 자동으로 뜬다. public 매개변수 없는 생성자가 있어야 한다. 생성자가 예외를 던지거나 생성자가 없으면 경고를 남기고 그 화면만 건너뛴다.
+
+```csharp
+using Lumera.ZRay;
+using Lumera.ZRay.Editor;
+using UnityEditor;
+using UnityEngine.UIElements;
+
+public sealed class SceneInfoPage : ZRayEditorPage
+{
+    public SceneInfoPage() : base("도구", "씬 정보")
+    {
+    }
+
+    public override VisualElement CreateView(ZRayHost hostOrNull)
+    {
+        string text = hostOrNull == null ? "편집 모드입니다." : $"플레이 중입니다. 치트 {hostOrNull.Registry.Definitions.Count}개.";
+        return new Label(text + " 선택: " + Selection.activeObject);
+    }
+}
+```
+
+에디터 화면은 플레이하지 않을 때도 에디터 창에서 고르고 쓸 수 있다. 이때는 전체·즐겨찾기·최근 사용·프로퍼티 줄과 검색칸이 빠지고 에디터 화면만 남는다. 고른 줄은 게임 안 메뉴와 같은 PlayerPrefs 키에 저장되어 플레이에 들어가도 이어진다.
+
+- `CreateView(hostOrNull)`의 `hostOrNull`은 플레이 중이고 씬에 살아 있는 `ZRayHost`가 있을 때만 그 호스트이고, 그 밖에는 `null`이다.
+- 뷰는 화면을 고를 때, 플레이에 들어가거나 나올 때, 연결된 호스트가 바뀔 때마다 새로 만든다. 이전 뷰가 붙잡은 호스트를 계속 쓰지 않는다.
+- 에디터 화면의 바탕과 글자색은 에디터 테마(밝은 테마, 어두운 테마)를 따른다. `ObjectField` 같은 에디터 컨트롤을 그대로 쓸 수 있다. 런타임 화면은 에디터 창에서도 게임 안과 같은 어두운 바탕에 그린다.
+- 같은 경로에 에디터 화면과 런타임 화면이 모두 있으면 줄은 하나이고 런타임 화면이 이긴다. `E` 표시도 붙지 않는다. 런타임 화면이 없어지면 에디터 화면이 보인다.
+- 에디터 창에서 에디터 화면을 고른 채 게임 안 메뉴를 열면 그 화면은 게임 안 메뉴에 없으므로 전체가 보인다. 고른 줄은 잊지 않아서, 에디터 창으로 돌아오면 그 화면이 다시 보인다.
+- 같은 경로를 쓰는 에디터 화면이 둘이면 타입 `FullName` 순으로 앞선 것만 쓰고 경고를 남긴다.
+
 ## 색 값
 
 `UnityEngine.Color`와 `Color32` 타입의 프로퍼티와 인자를 쓸 수 있다. 콘솔에서는 `#RRGGBB`나 `#RRGGBBAA`로 적는다. `#RGB`와 `#RGBA`도 받고 `#`은 빼도 된다. 값은 항상 `#RRGGBBAA`로 보인다.

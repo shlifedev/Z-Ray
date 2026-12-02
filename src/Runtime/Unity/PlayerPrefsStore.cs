@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Lumera.ZRay
 {
-    internal sealed class PlayerPrefsStore : IKeyValueStore
+    public sealed class PlayerPrefsStore : IKeyValueStore
     {
         public string GetStringOrNull(string key)
         {

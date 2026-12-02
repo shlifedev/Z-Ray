@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.ShortcutManagement;
 using UnityEngine;
@@ -12,6 +14,7 @@ namespace Lumera.ZRay.Editor
 
         [SerializeField] private int _tab;
 
+        private MenuPageRegistry _editorPages = new MenuPageRegistry();
         private ZRayHost _hostOrNull;
         private CheatMenuPane _menu;
         private ConsolePane _console;
@@ -40,12 +43,22 @@ namespace Lumera.ZRay.Editor
         {
             titleContent = new GUIContent("ZRay");
             minSize = new Vector2(440.0f, 260.0f);
+            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
         }
 
         private void OnDisable()
         {
+            EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             _tick?.Pause();
             Bind(null);
+        }
+
+        private void OnPlayModeStateChanged(PlayModeStateChange change)
+        {
+            if (_menu != null && (change == PlayModeStateChange.EnteredPlayMode || change == PlayModeStateChange.EnteredEditMode))
+            {
+                Bind(FindLiveHostOrNull());
+            }
         }
 
         public void CreateGUI()
@@ -114,9 +127,9 @@ namespace Lumera.ZRay.Editor
             _pages.Add(_console.Root);
             root.Add(_pages);
 
-            _hostOrNull = null;
+            DiscoverEditorPages();
+            Bind(null);
             SelectTab(_tab);
-            Tick();
             _tick = root.schedule.Execute(Tick).Every(TICK_MILLISECONDS);
         }
 
@@ -127,7 +140,7 @@ namespace Lumera.ZRay.Editor
             _consoleTab.EnableInClassList("active", tab == 1);
             _menu.Root.style.display = tab == 0 ? DisplayStyle.Flex : DisplayStyle.None;
             _console.Root.style.display = tab == 1 ? DisplayStyle.Flex : DisplayStyle.None;
-            UpdateHeaderActions();
+            Tick();
             if (tab == 1)
             {
                 _console.Focus();
@@ -153,18 +166,31 @@ namespace Lumera.ZRay.Editor
             }
 
             bool bBound = _hostOrNull != null;
-            _idle.style.display = bBound ? DisplayStyle.None : DisplayStyle.Flex;
-            _pages.style.display = bBound ? DisplayStyle.Flex : DisplayStyle.None;
+            int editorPageCount = _editorPages.Pages.Count;
+            bool bShowPages = bBound || (_tab == 0 && editorPageCount > 0);
+            _idle.style.display = bShowPages ? DisplayStyle.None : DisplayStyle.Flex;
+            _pages.style.display = bShowPages ? DisplayStyle.Flex : DisplayStyle.None;
             _statusDot.EnableInClassList("live", bBound);
             UpdateHeaderActions();
-            if (!bBound)
+            if (bBound)
             {
-                _status.text = EditorApplication.isPlaying ? "호스트 없음" : "대기 중";
+                CountMenuItems(_hostOrNull.Registry, out int totalCount, out int propertyCount);
+                _status.text = $"치트 {totalCount} · 프로퍼티 {propertyCount}";
+            }
+            else if (EditorApplication.isPlaying)
+            {
+                _status.text = "호스트 없음";
+            }
+            else
+            {
+                _status.text = editorPageCount > 0 ? $"편집 모드 · 에디터 화면 {editorPageCount}" : "대기 중";
+            }
+
+            if (!bShowPages)
+            {
                 return;
             }
 
-            CountMenuItems(_hostOrNull.Registry, out int totalCount, out int propertyCount);
-            _status.text = $"치트 {totalCount} · 프로퍼티 {propertyCount}";
             if (_tab == 0)
             {
                 _menu.Tick();
@@ -172,6 +198,50 @@ namespace Lumera.ZRay.Editor
             else
             {
                 _console.Tick();
+            }
+        }
+
+        private void DiscoverEditorPages()
+        {
+            _editorPages = new MenuPageRegistry();
+            List<Type> types = new List<Type>();
+            foreach (Type type in TypeCache.GetTypesDerivedFrom<ZRayEditorPage>())
+            {
+                if (!type.IsAbstract && !type.ContainsGenericParameters)
+                {
+                    types.Add(type);
+                }
+            }
+
+            types.Sort(static (left, right) => string.CompareOrdinal(left.FullName, right.FullName));
+            Dictionary<string, Type> registered = new Dictionary<string, Type>(StringComparer.Ordinal);
+            foreach (Type type in types)
+            {
+                if (type.GetConstructor(Type.EmptyTypes) == null)
+                {
+                    Debug.LogWarning($"[ZRay] 에디터 화면 {type.FullName}은 public 매개변수 없는 생성자가 없어 건너뜁니다.");
+                    continue;
+                }
+
+                ZRayEditorPage page;
+                try
+                {
+                    page = (ZRayEditorPage)Activator.CreateInstance(type);
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogException(exception.InnerException ?? exception);
+                    continue;
+                }
+
+                if (registered.TryGetValue(page.Path, out Type firstType))
+                {
+                    Debug.LogWarning($"[ZRay] 에디터 화면 {type.FullName}의 경로 '{page.Path}'는 {firstType.FullName}이 이미 쓰고 있어 건너뜁니다.");
+                    continue;
+                }
+
+                registered.Add(page.Path, type);
+                _editorPages.Register(page);
             }
         }
 
@@ -193,7 +263,7 @@ namespace Lumera.ZRay.Editor
         private void Bind(ZRayHost hostOrNull)
         {
             _hostOrNull = hostOrNull;
-            _menu?.Bind(hostOrNull);
+            _menu?.Bind(hostOrNull, _editorPages);
             _console?.Bind(hostOrNull);
         }
 
