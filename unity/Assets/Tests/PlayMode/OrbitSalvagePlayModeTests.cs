@@ -12,7 +12,7 @@ using UnityEngine.UI;
 
 namespace Lumera.ZRay.Samples.OrbitSalvage.Tests
 {
-    public sealed class OrbitSalvagePlayModeTests
+    public sealed partial class OrbitSalvagePlayModeTests
     {
         private const string SCENE_PATH = "Assets/Scenes/OrbitSalvage.unity";
         private const string SAMPLE_GROUP = "궤도 구조";

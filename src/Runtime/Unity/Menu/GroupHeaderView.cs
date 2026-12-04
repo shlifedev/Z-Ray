@@ -28,6 +28,11 @@ namespace Lumera.ZRay
             _count.text = entry.GroupCount.ToString();
         }
 
+        public void SetHighlighted(bool bHighlighted)
+        {
+            _button.image.color = bHighlighted ? ZRayTheme.ROW_SELECTED : ZRayTheme.GROUP;
+        }
+
         private void OnClicked()
         {
             _clickedOrNull?.Invoke(_key);

@@ -37,11 +37,12 @@ namespace Lumera.ZRay
         private float _statusHideAt;
 
         public CheatDefinition Definition { get; private set; }
+        public int EntryIndex { get; private set; }
         public float Height => ZRayTheme.MENU_ROW_HEIGHT + (_bExpanded ? (Definition.Parameters.Count + 1) * ARG_ROW_HEIGHT + EDITOR_PADDING : 0.0f);
         public IReadOnlyList<string> Drafts => _drafts;
         public string ValueText => _valueWidget.Text;
 
-        public void Bind(CheatMenuView menu, ZRayCanvas canvas, CheatDefinition definition, string query, bool bFavorite, bool bExpanded, string[] drafts)
+        public void Bind(CheatMenuView menu, ZRayCanvas canvas, int entryIndex, CheatDefinition definition, string query, bool bFavorite, bool bExpanded, string[] drafts)
         {
             if (!_bListening)
             {
@@ -58,6 +59,7 @@ namespace Lumera.ZRay
             }
 
             Definition = definition;
+            EntryIndex = entryIndex;
             _drafts = drafts;
             bool bValue = definition.Kind == ECheatKind.Value;
             _bExpanded = bExpanded && !bValue && definition.HasParameters;
@@ -120,6 +122,11 @@ namespace Lumera.ZRay
         public bool TryToggleValue()
         {
             return Definition.Kind == ECheatKind.Value && _valueWidget.TryToggle();
+        }
+
+        public bool TryCycleValue()
+        {
+            return Definition.Kind == ECheatKind.Value && _valueWidget.TryCycle();
         }
 
         public void FocusFirstField()

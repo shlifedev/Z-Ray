@@ -149,6 +149,39 @@ namespace Lumera.ZRay
             return true;
         }
 
+        public bool TryCycle()
+        {
+            if (!_segments.gameObject.activeSelf || _choices.Count == 0)
+            {
+                return false;
+            }
+
+            int next = 0;
+            for (int index = 0; index < _choices.Count; index++)
+            {
+                if (string.Equals(_choices[index], _text, StringComparison.OrdinalIgnoreCase))
+                {
+                    next = (index + 1) % _choices.Count;
+                    break;
+                }
+            }
+
+            OnSegmentClicked(next);
+            return true;
+        }
+
+        public void StepText(int direction)
+        {
+            if (!_parameter.IsNumber || !_fieldGroup.gameObject.activeSelf)
+            {
+                return;
+            }
+
+            string stepped = _parameter.StepText(_text, direction);
+            _field.SetTextAndCaret(stepped, stepped.Length);
+            OnFieldChanged(stepped);
+        }
+
         public void Focus()
         {
             if (_fieldGroup.gameObject.activeSelf)

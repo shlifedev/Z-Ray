@@ -50,6 +50,12 @@ internal static partial class ZRayChecks
         Run(CheckMenuPages);
         Run(CheckEditorPages);
         Run(CheckCategoryTree);
+
+        Run(CheckCursorCategories);
+        Run(CheckCursorPages);
+        Run(CheckCursorEntries);
+        Run(CheckCursorFollowsItsEntry);
+        Run(CheckCursorSearch);
     }
 
     private sealed class Fixture

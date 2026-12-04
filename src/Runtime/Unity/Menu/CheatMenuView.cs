@@ -11,6 +11,11 @@ namespace Lumera.ZRay
     {
         private const float POLL_SECONDS = 0.25f;
         private const float PICKER_GAP = 2.0f;
+        private const float STATE_SAVE_SECONDS = 0.5f;
+        private const int FOCUS_RECLAIM_FRAMES = 2;
+        private const string CATEGORY_HINT = "↑↓ 분류 · → 목록 · 글자를 치면 검색";
+        private const string GROUP_HINT = "Enter 접기/펴기 · ↑↓ 이동 · ← 분류";
+        private const string SEARCH_HINT = "↑↓ 결과 · Enter 첫 결과 실행 · Esc 검색 지우기";
 
         [SerializeField] private KeyFilteredInputField _search = null;
         [SerializeField] private Button _close = null;
@@ -31,10 +36,16 @@ namespace Lumera.ZRay
         private readonly List<GroupHeaderView> _headers = new List<GroupHeaderView>();
         private readonly List<CategoryRowView> _categoryRows = new List<CategoryRowView>();
         private readonly List<string> _previousArgs = new List<string>();
+        private readonly List<int> _entryViews = new List<int>();
         private ZRayHost _host;
         private ZRayCanvas _canvas;
         private CheatMenuModel _model;
-        private int _highlight = -1;
+        private MenuCursor _cursor;
+        private ScrollRect _categoryScrollOrNull;
+        private int _renderedVersion = -1;
+        private int _savedStateVersion;
+        private float _saveStateAt;
+        private int _unfocusedFrames;
         private int _activeRowCount;
         private float _nextPollAt;
         private bool _bFocusPending;
@@ -61,6 +72,9 @@ namespace Lumera.ZRay
             _host = host;
             _canvas = canvas;
             _model = new CheatMenuModel(host.Registry, host.Favorites, host.History, host.Drafts, host.MenuState, host.Pages);
+            _cursor = new MenuCursor(_model);
+            _categoryScrollOrNull = _categoryContent.GetComponentInParent<ScrollRect>(true);
+            _savedStateVersion = host.MenuState.Version;
             _confirm = new InputAction("Confirm", InputActionType.Button);
             _confirm.AddBinding("<Keyboard>/space");
             _confirm.AddBinding("<Keyboard>/enter");
@@ -98,9 +112,11 @@ namespace Lumera.ZRay
             _tab.Enable();
             _shift.Enable();
             _bFocusPending = true;
-            _highlight = -1;
-            _footer.text = "";
+            _unfocusedFrames = 0;
+            _cursor.Reset();
             Rebuild();
+            ScrollCursorIntoView();
+            ShowCursorFooter();
         }
 
         public void Close()
@@ -159,31 +175,21 @@ namespace Lumera.ZRay
 
         public void ActivateRow(CheatRowView row)
         {
+            MoveCursorTo(row);
             CheatDefinition definition = row.Definition;
-            if (definition.Kind == ECheatKind.Value)
+            if (definition.Kind == ECheatKind.Action && definition.HasParameters && _model.IsExpanded(definition))
             {
-                if (!row.TryToggleValue())
-                {
-                    row.FocusFirstField();
-                }
-            }
-            else if (!definition.HasParameters)
-            {
-                Run(row);
-            }
-            else
-            {
-                bool bExpanded = _model.ToggleExpanded(definition);
+                _model.ToggleExpanded(definition);
                 Rebuild();
-                if (bExpanded)
-                {
-                    FindRowOrNull(definition)?.FocusFirstField();
-                }
+                return;
             }
+
+            UseRow(row, false);
         }
 
         public void Run(CheatRowView row)
         {
+            MoveCursorTo(row);
             CheatDefinition definition = row.Definition;
             string line = definition.Kind == ECheatKind.Value ? CheatMenuModel.BuildValueLine(definition, row.ValueText) : _model.BuildLine(definition);
             ExecutionResult result = _host.ExecuteFromMenu(line);
@@ -277,18 +283,26 @@ namespace Lumera.ZRay
                     return true;
                 case KeyCode.DownArrow:
                 case KeyCode.UpArrow:
-                    if (!bPopup && keyEvent.keyCode == KeyCode.DownArrow)
+                    int step = keyEvent.keyCode == KeyCode.DownArrow ? 1 : -1;
+                    if (bPopup)
+                    {
+                        int count = _popupSuggestions.Count;
+                        _popupSelected = ((_popupSelected + 1 + step + count + 1) % (count + 1)) - 1;
+                        _popup.Select(_popupSelected);
+                        return true;
+                    }
+
+                    bool bPlainNumber = widget.Parameter.IsNumber && widget.Parameter.SuggestionProviderOrNull == null;
+                    if (step > 0 && !bPlainNumber)
                     {
                         _bPopupDismissed = false;
                         _bPopupRequested = true;
                         RefreshPopup(row, widget);
                     }
-                    else if (bPopup)
+
+                    if (!_popup.IsVisible && widget.Parameter.IsNumber)
                     {
-                        int count = _popupSuggestions.Count;
-                        int step = keyEvent.keyCode == KeyCode.DownArrow ? 1 : -1;
-                        _popupSelected = ((_popupSelected + 1 + step + count + 1) % (count + 1)) - 1;
-                        _popup.Select(_popupSelected);
+                        StepWithoutSuggestions(widget, -step);
                     }
 
                     return true;
@@ -303,6 +317,13 @@ namespace Lumera.ZRay
         public bool IsExecuteFocused(CheatDefinition definition)
         {
             return _executeFocusOrNull == definition;
+        }
+
+        private void StepWithoutSuggestions(ValueWidget widget, int direction)
+        {
+            widget.StepText(direction);
+            _bPopupRequested = false;
+            _popup.Hide();
         }
 
         private void Update()
@@ -323,9 +344,15 @@ namespace Lumera.ZRay
 
             UpdateExecuteFocus();
 
-            if (_model.Refresh())
+            _cursor.Sync();
+            if (_model.Version != _renderedVersion)
             {
                 Render();
+            }
+
+            if (_host.MenuState.Version != _savedStateVersion && Time.unscaledTime >= _saveStateAt)
+            {
+                SaveState();
             }
 
             if (Time.unscaledTime >= _nextPollAt)
@@ -343,7 +370,17 @@ namespace Lumera.ZRay
                 HidePopup();
                 _popupWidget = editing;
                 _popupRow = editingRow;
+                if (editingRow != null)
+                {
+                    MoveCursorTo(editingRow);
+                }
             }
+        }
+
+        private void MoveCursorTo(CheatRowView row)
+        {
+            _cursor.MoveToEntry(row.EntryIndex);
+            RefreshCursor();
         }
 
         private void MoveFocus(CheatRowView row, int fromIndex, int direction)
@@ -418,6 +455,28 @@ namespace Lumera.ZRay
         private void LateUpdate()
         {
             UpdatePageLayout();
+            UpdateKeyboardFocus();
+        }
+
+        private void CancelFocusReclaim()
+        {
+            _bFocusPending = false;
+            _unfocusedFrames = 0;
+        }
+
+        private void UpdateKeyboardFocus()
+        {
+            EventSystem eventSystem = EventSystem.current;
+            GameObject selected = eventSystem == null ? null : eventSystem.currentSelectedGameObject;
+            bool bNothingElseSelected = selected == null || selected == _search.gameObject || !selected.activeInHierarchy;
+            bool bUnfocused = eventSystem != null && !_search.isFocused && bNothingElseSelected
+                && _executeFocusOrNull == null && _pickerDefinitionOrNull == null && !TouchScreenKeyboard.isSupported;
+            _unfocusedFrames = bUnfocused ? _unfocusedFrames + 1 : 0;
+            if (_unfocusedFrames >= FOCUS_RECLAIM_FRAMES)
+            {
+                _unfocusedFrames = 0;
+                _bFocusPending = true;
+            }
         }
 
         private void UpdatePageLayout()
@@ -434,6 +493,14 @@ namespace Lumera.ZRay
             }
         }
 
+        private void OnDisable()
+        {
+            if (_host != null && _host.MenuState.Version != _savedStateVersion)
+            {
+                SaveState();
+            }
+        }
+
         private void OnDestroy()
         {
             _pageOverlay?.Dispose();
@@ -445,9 +512,9 @@ namespace Lumera.ZRay
         private void OnSearchChanged(string text)
         {
             _model.Query = text;
-            _highlight = -1;
             Rebuild();
             _listScroll.verticalNormalizedPosition = 1.0f;
+            ShowCursorFooter();
         }
 
         private bool OnSearchKey(Event keyEvent)
@@ -461,18 +528,23 @@ namespace Lumera.ZRay
             switch (keyEvent.keyCode)
             {
                 case KeyCode.DownArrow:
-                    MoveHighlight(1);
+                    Navigate(EMenuKey.Down);
                     return true;
                 case KeyCode.UpArrow:
-                    MoveHighlight(-1);
+                    Navigate(EMenuKey.Up);
+                    return true;
+                case KeyCode.LeftArrow:
+                case KeyCode.RightArrow:
+                    if (_model.IsSearching || UnityEngine.Input.compositionString.Length > 0)
+                    {
+                        return false;
+                    }
+
+                    Navigate(keyEvent.keyCode == KeyCode.LeftArrow ? EMenuKey.Left : EMenuKey.Right);
                     return true;
                 case KeyCode.Return:
                 case KeyCode.KeypadEnter:
-                    if (_activeRowCount > 0)
-                    {
-                        ActivateRow(_rows[_highlight >= 0 ? _highlight : 0]);
-                    }
-
+                    Navigate(EMenuKey.Confirm);
                     return true;
                 case KeyCode.Tab:
                 case KeyCode.Escape:
@@ -483,44 +555,184 @@ namespace Lumera.ZRay
             }
         }
 
-        private void MoveHighlight(int delta)
+        private void Navigate(EMenuKey key)
         {
-            if (_activeRowCount == 0)
+            string category = _model.Category;
+            EMenuKeyResult result = _cursor.HandleKey(key);
+            if (_model.Version != _renderedVersion)
+            {
+                Render();
+            }
+
+            if (result == EMenuKeyResult.Ignored)
             {
                 return;
             }
 
-            if (_highlight >= 0 && _highlight < _activeRowCount)
+            RefreshCursor();
+            if (_model.Category != category)
             {
-                _rows[_highlight].SetHighlighted(false);
+                _listScroll.verticalNormalizedPosition = 1.0f;
             }
 
-            _highlight = _highlight < 0 ? (delta > 0 ? 0 : _activeRowCount - 1) : Mathf.Clamp(_highlight + delta, 0, _activeRowCount - 1);
-            CheatRowView row = _rows[_highlight];
-            row.SetHighlighted(true);
-            ShowFooter(row.Definition);
-            ScrollIntoView((RectTransform)row.transform);
+            ScrollCursorIntoView();
+            ShowCursorFooter();
+            _saveStateAt = Time.unscaledTime + STATE_SAVE_SECONDS;
+            CheatRowView rowOrNull = FindCursorRowOrNull();
+            if (rowOrNull == null)
+            {
+                return;
+            }
+
+            if (result == EMenuKeyResult.Activate)
+            {
+                UseRow(rowOrNull, true);
+            }
+            else if (result == EMenuKeyResult.Open)
+            {
+                OpenRow(rowOrNull, true);
+            }
+        }
+
+        private void UseRow(CheatRowView row, bool bKeyboard)
+        {
+            CheatDefinition definition = row.Definition;
+            if (definition.Kind == ECheatKind.Action && !definition.HasParameters)
+            {
+                Run(row);
+            }
+            else if (!row.TryToggleValue() && !(bKeyboard && row.TryCycleValue()))
+            {
+                OpenRow(row, bKeyboard);
+            }
+        }
+
+        private void OpenRow(CheatRowView row, bool bKeyboard)
+        {
+            CheatDefinition definition = row.Definition;
+            if (definition.Kind == ECheatKind.Value)
+            {
+                CancelFocusReclaim();
+                row.FocusFirstField();
+                return;
+            }
+
+            if (!definition.HasParameters)
+            {
+                return;
+            }
+
+            if (!_model.IsExpanded(definition))
+            {
+                _model.ToggleExpanded(definition);
+                Rebuild();
+            }
+
+            _deferredOrNull = () =>
+            {
+                CheatRowView rowOrNull = FindCursorRowOrNull();
+                if (rowOrNull != null && rowOrNull.Definition == definition && _model.IsExpanded(definition))
+                {
+                    CancelFocusReclaim();
+                    if (!rowOrNull.FocusField(-1, 1) && bKeyboard)
+                    {
+                        SetExecuteFocus(definition);
+                    }
+                }
+            };
+        }
+
+        private void RefreshCursor()
+        {
+            bool bCategories = _cursor.Pane == EMenuPane.Categories;
+            int category = _cursor.CategoryIndex;
+            int categoryCount = _model.Categories.Count;
+            for (int index = 0; index < categoryCount; index++)
+            {
+                _categoryRows[index].SetCursor(index == category, bCategories);
+            }
+
+            int entry = _cursor.EntryIndex;
+            IReadOnlyList<MenuEntry> entries = _model.Entries;
+            for (int index = 0; index < entries.Count; index++)
+            {
+                if (entries[index].IsGroup)
+                {
+                    _headers[_entryViews[index]].SetHighlighted(index == entry);
+                }
+                else
+                {
+                    _rows[_entryViews[index]].SetHighlighted(index == entry);
+                }
+            }
+        }
+
+        private CheatRowView FindCursorRowOrNull()
+        {
+            int entry = _cursor.EntryIndex;
+            return entry >= 0 && !_model.Entries[entry].IsGroup ? _rows[_entryViews[entry]] : null;
+        }
+
+        private void ScrollCursorIntoView()
+        {
+            int entry = _cursor.EntryIndex;
+            if (entry >= 0)
+            {
+                Component view = _model.Entries[entry].IsGroup ? _headers[_entryViews[entry]] : _rows[_entryViews[entry]];
+                ScrollIntoView(_listScroll, (RectTransform)view.transform);
+                return;
+            }
+
+            int category = _cursor.CategoryIndex;
+            if (_cursor.Pane == EMenuPane.Categories && category >= 0 && _categoryScrollOrNull != null)
+            {
+                ScrollIntoView(_categoryScrollOrNull, (RectTransform)_categoryRows[category].transform);
+            }
+        }
+
+        private void ShowCursorFooter()
+        {
+            CheatDefinition definitionOrNull = _cursor.CheatOrNull;
+            if (definitionOrNull != null)
+            {
+                ShowFooter(definitionOrNull);
+            }
+            else if (_cursor.Pane == EMenuPane.Categories)
+            {
+                _footer.text = CATEGORY_HINT;
+            }
+            else
+            {
+                _footer.text = _cursor.EntryIndex >= 0 ? GROUP_HINT : SEARCH_HINT;
+            }
+        }
+
+        private void SaveState()
+        {
+            _savedStateVersion = _host.MenuState.Version;
+            _host.SaveMenuState();
         }
 
         private void ToggleAllGroups()
         {
             _model.ToggleAllGroups();
-            _host.SaveMenuState();
+            SaveState();
             Rebuild();
         }
 
         private void Rebuild()
         {
-            _model.Refresh();
+            _cursor.Sync();
             Render();
         }
 
         private void Render()
         {
-            CheatDefinition highlighted = _highlight >= 0 && _highlight < _activeRowCount ? _rows[_highlight].Definition : null;
+            _renderedVersion = _model.Version;
             HidePopup();
             RenderCategories();
-            RenderEntries(highlighted);
+            RenderEntries();
+            RefreshCursor();
             _pageOverlay.Show(_model.PageOrNull);
             _empty.gameObject.SetActive(_model.Entries.Count == 0 && !_pageOverlay.IsShown);
             if (_pickerDefinitionOrNull != null && FindPickerWidgetOrNull(out _) == null)
@@ -558,34 +770,46 @@ namespace Lumera.ZRay
         private void OnCategoryClicked(string key)
         {
             _model.Category = key;
-            _host.SaveMenuState();
-            _highlight = -1;
+            SaveState();
+            _cursor.Reset();
             Rebuild();
             _listScroll.verticalNormalizedPosition = 1.0f;
+            ShowCursorFooter();
             _bFocusPending = true;
         }
 
         private void OnCategoryToggled(string key)
         {
             _model.ToggleCategoryCollapsed(key);
-            _host.SaveMenuState();
+            SaveState();
             Rebuild();
         }
 
         private void OnHeaderClicked(string key)
         {
             _model.ToggleCollapsed(key);
-            _host.SaveMenuState();
+            SaveState();
             Rebuild();
+            IReadOnlyList<MenuEntry> entries = _model.Entries;
+            for (int index = 0; index < entries.Count; index++)
+            {
+                if (entries[index].IsGroup && entries[index].GroupKey == key)
+                {
+                    _cursor.MoveToEntry(index);
+                    RefreshCursor();
+                    ShowCursorFooter();
+                    return;
+                }
+            }
         }
 
-        private void RenderEntries(CheatDefinition highlightedOrNull)
+        private void RenderEntries()
         {
             IReadOnlyList<MenuEntry> entries = _model.Entries;
             int rowCount = 0;
             int headerCount = 0;
             float y = 0.0f;
-            _highlight = -1;
+            _entryViews.Clear();
             for (int index = 0; index < entries.Count; index++)
             {
                 MenuEntry entry = entries[index];
@@ -598,6 +822,7 @@ namespace Lumera.ZRay
                         _headers.Add(_canvas.Create(_headerPrefab, _listContent));
                     }
 
+                    _entryViews.Add(headerCount);
                     GroupHeaderView header = _headers[headerCount++];
                     header.gameObject.SetActive(true);
                     header.Set(entry, OnHeaderClicked);
@@ -614,14 +839,8 @@ namespace Lumera.ZRay
                     CheatDefinition definition = entry.DefinitionOrNull;
                     CheatRowView row = _rows[rowCount];
                     row.gameObject.SetActive(true);
-                    row.Bind(this, _canvas, definition, _model.Query, _model.IsFavorite(definition), _model.IsExpanded(definition), _model.GetDrafts(definition));
-                    bool bHighlighted = _highlight < 0 && definition == highlightedOrNull;
-                    if (bHighlighted)
-                    {
-                        _highlight = rowCount;
-                    }
-
-                    row.SetHighlighted(bHighlighted);
+                    row.Bind(this, _canvas, index, definition, _model.Query, _model.IsFavorite(definition), _model.IsExpanded(definition), _model.GetDrafts(definition));
+                    _entryViews.Add(rowCount);
                     rect = (RectTransform)row.transform;
                     height = row.Height;
                     rowCount++;
@@ -776,12 +995,13 @@ namespace Lumera.ZRay
             _popup.Panel.localPosition = new Vector3(Mathf.Round(local.x), Mathf.Round(local.y), 0.0f);
         }
 
-        private void ScrollIntoView(RectTransform row)
+        private static void ScrollIntoView(ScrollRect scroll, RectTransform row)
         {
+            RectTransform content = scroll.content;
             float top = -row.anchoredPosition.y;
             float bottom = top + row.sizeDelta.y;
-            float viewHeight = _listScroll.viewport.rect.height;
-            float scrolled = _listContent.anchoredPosition.y;
+            float viewHeight = scroll.viewport.rect.height;
+            float scrolled = content.anchoredPosition.y;
             if (top < scrolled)
             {
                 scrolled = top;
@@ -791,8 +1011,8 @@ namespace Lumera.ZRay
                 scrolled = bottom - viewHeight;
             }
 
-            _listScroll.StopMovement();
-            _listContent.anchoredPosition = new Vector2(_listContent.anchoredPosition.x, scrolled);
+            scroll.StopMovement();
+            content.anchoredPosition = new Vector2(content.anchoredPosition.x, scrolled);
         }
 
         private ValueWidget FindEditingWidgetOrNull(out CheatRowView rowOrNull)
