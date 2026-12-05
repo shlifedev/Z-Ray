@@ -1,0 +1,13 @@
+{
+    "name": "Lumera.ZRay.Samples.OrbitSalvage.Editor",
+    "rootNamespace": "Lumera.ZRay.Samples.OrbitSalvage.Editor",
+    "references": [
+        "Lumera.ZRay",
+        "Lumera.ZRay.Unity",
+        "Lumera.ZRay.Editor",
+        "Lumera.ZRay.Samples.OrbitSalvage"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ]
+}

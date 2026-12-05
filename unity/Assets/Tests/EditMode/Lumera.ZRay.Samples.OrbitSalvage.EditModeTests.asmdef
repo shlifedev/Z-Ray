@@ -1,0 +1,23 @@
+{
+    "name": "Lumera.ZRay.Samples.OrbitSalvage.EditModeTests",
+    "rootNamespace": "Lumera.ZRay.Samples.OrbitSalvage.Tests",
+    "references": [
+        "Lumera.ZRay",
+        "Lumera.ZRay.Unity",
+        "Lumera.ZRay.Editor",
+        "Lumera.ZRay.Samples.OrbitSalvage.Editor",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ]
+}

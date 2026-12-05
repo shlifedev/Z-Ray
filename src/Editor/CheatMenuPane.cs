@@ -7,25 +7,29 @@ using UnityEngine.UIElements;
 
 namespace Lumera.ZRay.Editor
 {
-    // 에디터 창의 치트 메뉴. 무엇을 보일지는 CheatMenuModel이 정하고, 실행은 런타임 메뉴와 같은 경로(ZRayHost.ExecuteFromMenu)로 한다.
     internal sealed class CheatMenuPane
     {
         private const double POLL_SECONDS = 0.25;
+        private const long COLOR_COMMIT_DELAY_MS = 250;
 
         private readonly ScrollView _categories = new ScrollView();
         private readonly ToolbarSearchField _search = new ToolbarSearchField();
+        private readonly PlayerPrefsStore _store = new PlayerPrefsStore();
+        private readonly VisualElement _searchRow = new VisualElement();
+        private readonly ScrollView _pageArea = new ScrollView(ScrollViewMode.Vertical);
         private readonly ScrollView _list = new ScrollView();
         private readonly Label _footer = new Label();
         private readonly List<ValueRow> _valueRows = new List<ValueRow>();
         private readonly StringBuilder _builder = new StringBuilder();
         private ZRayHost _hostOrNull;
         private CheatMenuModel _model;
+        private CheatMenuState _state;
         private int _shownVersion = -1;
         private double _nextPollAt;
+        private MenuPage _shownPageOrNull;
 
         public VisualElement Root { get; } = new VisualElement();
 
-        // 값 치트 한 행. 화면에 보이는 동안 주기적으로 값을 다시 읽는다.
         private sealed class ValueRow
         {
             public CheatDefinition Definition;
@@ -42,21 +46,24 @@ namespace Lumera.ZRay.Editor
 
             VisualElement listArea = new VisualElement();
             listArea.AddToClassList("list-area");
-            VisualElement searchRow = new VisualElement();
-            searchRow.AddToClassList("search-row");
+            _searchRow.AddToClassList("search-row");
             _search.AddToClassList("search");
             _search.style.flexGrow = 1.0f;
             _search.style.flexShrink = 1.0f;
             _search.style.width = StyleKeyword.Auto;
             _search.style.minWidth = 60.0f;
             _search.RegisterValueChangedCallback(evt => Refresh(() => _model.Query = evt.newValue));
-            searchRow.Add(_search);
+            _searchRow.Add(_search);
             Button collapseAll = new Button(ToggleAllGroups) { text = "접기" };
             collapseAll.AddToClassList("collapse-btn");
             collapseAll.style.flexShrink = 0.0f;
-            searchRow.Add(collapseAll);
-            listArea.Add(searchRow);
-            // 가로로는 스크롤하지 않는다. 행은 창 폭에 맞춰 줄어든다.
+            _searchRow.Add(collapseAll);
+            listArea.Add(_searchRow);
+            _pageArea.AddToClassList("page-area");
+            _pageArea.contentContainer.style.minHeight = Length.Percent(100.0f);
+            _pageArea.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            _pageArea.style.display = DisplayStyle.None;
+            listArea.Add(_pageArea);
             _list.mode = ScrollViewMode.Vertical;
             _list.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             _list.AddToClassList("grow");
@@ -67,29 +74,34 @@ namespace Lumera.ZRay.Editor
             Root.Add(listArea);
         }
 
-        public void Bind(ZRayHost hostOrNull)
+        public void Bind(ZRayHost hostOrNull, MenuPageRegistry editorPages)
         {
             _hostOrNull = hostOrNull;
-            _model = hostOrNull == null ? null : new CheatMenuModel(hostOrNull.Registry, hostOrNull.Favorites, hostOrNull.History, hostOrNull.Drafts);
-            _model?.Refresh();
-            if (_model != null)
+            if (hostOrNull != null)
             {
+                _state = hostOrNull.MenuState;
+                _model = new CheatMenuModel(hostOrNull.Registry, hostOrNull.Favorites, hostOrNull.History, hostOrNull.Drafts, _state, hostOrNull.Pages, editorPages);
                 _model.Query = _search.value;
             }
+            else
+            {
+                _state = new CheatMenuState();
+                _state.Load(_store);
+                _model = new CheatMenuModel(new CheatRegistry(), new FavoriteSet(), new CommandHistory(), null, _state, null, editorPages);
+            }
+
+            _model.Refresh();
+            _searchRow.style.display = hostOrNull == null ? DisplayStyle.None : DisplayStyle.Flex;
 
             _shownVersion = -1;
             _categories.Clear();
             _list.Clear();
             _valueRows.Clear();
+            ShowPage(null);
         }
 
         public void Tick()
         {
-            if (_model == null)
-            {
-                return;
-            }
-
             _model.Refresh();
             if (_shownVersion != _model.Version)
             {
@@ -111,11 +123,6 @@ namespace Lumera.ZRay.Editor
 
         private void Refresh(System.Action change)
         {
-            if (_model == null)
-            {
-                return;
-            }
-
             change();
             _model.Refresh();
             Render();
@@ -125,31 +132,105 @@ namespace Lumera.ZRay.Editor
         {
             _shownVersion = _model.Version;
             RenderCategories();
+            ShowPage(_model.PageOrNull);
             RenderList();
+        }
+
+        private void ShowPage(MenuPage pageOrNull)
+        {
+            if (pageOrNull != _shownPageOrNull)
+            {
+                _shownPageOrNull = pageOrNull;
+                _pageArea.Clear();
+                _pageArea.EnableInClassList("editor-page", pageOrNull is ZRayEditorPage);
+                if (pageOrNull is ZRayPage || pageOrNull is ZRayEditorPage)
+                {
+                    _pageArea.Add(CreatePageViewOrError(pageOrNull));
+                    _pageArea.scrollOffset = Vector2.zero;
+                }
+            }
+
+            bool bShown = _pageArea.childCount > 0;
+            _pageArea.style.display = bShown ? DisplayStyle.Flex : DisplayStyle.None;
+            _list.style.display = bShown ? DisplayStyle.None : DisplayStyle.Flex;
+        }
+
+        private VisualElement CreatePageViewOrError(MenuPage page)
+        {
+            try
+            {
+                VisualElement viewOrNull = page is ZRayEditorPage editorPage ? editorPage.CreateView(_hostOrNull) : ((ZRayPage)page).CreateView();
+                return viewOrNull ?? new Label($"{page.Path} 화면이 아무것도 만들지 않았습니다.");
+            }
+            catch (System.Exception exception)
+            {
+                Debug.LogException(exception);
+                Label error = new Label($"{page.Path} 화면을 만들지 못했습니다: {exception.Message}");
+                error.AddToClassList("empty");
+                return error;
+            }
         }
 
         private void RenderCategories()
         {
             _categories.Clear();
+            bool bHostless = _hostOrNull == null;
             foreach (MenuCategory category in _model.Categories)
             {
+                if (bHostless && IsBuiltInCategory(category.Key))
+                {
+                    continue;
+                }
+
                 VisualElement row = new VisualElement();
                 row.AddToClassList("category");
                 row.EnableInClassList("selected", category.Key == _model.Category);
+                string key = category.Key;
+                Label twisty = new Label(category.HasChildren ? (category.IsCollapsed ? "▸" : "▾") : "");
+                twisty.AddToClassList("category-twisty");
+                twisty.style.marginLeft = 2 + (category.Depth * 12);
+                if (category.HasChildren)
+                {
+                    twisty.tooltip = category.IsCollapsed ? "펴기" : "접기";
+                    twisty.RegisterCallback<ClickEvent>(evt =>
+                    {
+                        evt.StopPropagation();
+                        ChangeMenuState(() => _model.ToggleCategoryCollapsed(key));
+                    });
+                }
+
                 Label title = new Label(category.Key == CheatMenuModel.FAVORITES_KEY ? "★ " + category.Title : category.Title);
                 title.AddToClassList("category-title");
-                title.style.paddingLeft = 8 + (category.Depth * 12);
                 if (category.Depth > 0)
                 {
                     title.AddToClassList("muted");
                 }
 
-                Label count = new Label(category.Count.ToString());
-                count.AddToClassList("category-count");
+                row.Add(twisty);
+                if (category.IsEditorOnly)
+                {
+                    Label editorMark = new Label("E");
+                    editorMark.AddToClassList("category-editor");
+                    editorMark.tooltip = "에디터 창에만 뜨는 화면입니다. 게임 안 메뉴에는 보이지 않습니다.";
+                    row.Add(editorMark);
+                }
+
                 row.Add(title);
-                row.Add(count);
-                string key = category.Key;
-                row.RegisterCallback<ClickEvent>(_ => Refresh(() => _model.Category = key));
+                if (category.IsPage)
+                {
+                    Label badge = new Label("화면");
+                    badge.AddToClassList("category-badge");
+                    badge.tooltip = "고르면 치트 목록 대신 이 화면이 보입니다.";
+                    row.Add(badge);
+                }
+                else if (!bHostless)
+                {
+                    Label count = new Label(category.Count.ToString());
+                    count.AddToClassList("category-count");
+                    row.Add(count);
+                }
+
+                row.RegisterCallback<ClickEvent>(_ => ChangeMenuState(() => _model.Category = key));
                 _categories.Add(row);
             }
         }
@@ -159,9 +240,23 @@ namespace Lumera.ZRay.Editor
             _list.Clear();
             _valueRows.Clear();
             IReadOnlyList<MenuEntry> entries = _model.Entries;
-            if (entries.Count == 0)
+            if (entries.Count == 0 && _shownPageOrNull == null)
             {
-                Label empty = new Label(_model.IsSearching ? $"'{_model.Query}'와 일치하는 치트가 없습니다." : "여기에 보일 치트가 없습니다.");
+                string message;
+                if (_model.IsSearching)
+                {
+                    message = $"'{_model.Query}'와 일치하는 치트가 없습니다.";
+                }
+                else if (_hostOrNull == null)
+                {
+                    message = "치트는 플레이 중에 보입니다.";
+                }
+                else
+                {
+                    message = "여기에 보일 치트가 없습니다.";
+                }
+
+                Label empty = new Label(message);
                 empty.AddToClassList("empty");
                 _list.Add(empty);
                 return;
@@ -185,7 +280,7 @@ namespace Lumera.ZRay.Editor
             group.Add(title);
             group.Add(count);
             string key = entry.GroupKey;
-            group.RegisterCallback<ClickEvent>(_ => Refresh(() => _model.ToggleCollapsed(key)));
+            group.RegisterCallback<ClickEvent>(_ => ChangeMenuState(() => _model.ToggleCollapsed(key)));
             return group;
         }
 
@@ -211,7 +306,6 @@ namespace Lumera.ZRay.Editor
             status.AddToClassList("row-status");
             main.Add(status);
 
-            // 행을 눌렀을 때의 주 동작. 런타임 메뉴와 같다: 실행, 입력칸 펴기, 스위치 뒤집기.
             System.Action primaryOrNull = null;
             if (definition.Kind == ECheatKind.Value)
             {
@@ -243,7 +337,6 @@ namespace Lumera.ZRay.Editor
                 }
             }
 
-            // 버튼과 입력칸이 아닌 곳(행의 빈 곳, 이름)을 눌렀을 때만 받는다.
             if (primaryOrNull != null)
             {
                 main.RegisterCallback<ClickEvent>(evt =>
@@ -258,7 +351,6 @@ namespace Lumera.ZRay.Editor
             return row;
         }
 
-        // 펼친 치트의 인자 입력칸. 입력한 값은 모델의 초안에 남아서 접었다 펴도 그대로다.
         private VisualElement BuildEditor(CheatDefinition definition, Label status)
         {
             VisualElement editor = new VisualElement();
@@ -287,7 +379,6 @@ namespace Lumera.ZRay.Editor
             return editor;
         }
 
-        // 인자 하나의 입력. bool은 토글, 열거형은 드롭다운, 그 밖은 글자 입력(숫자는 ±, 후보가 있으면 ▾ 목록).
         private VisualElement BuildInput(CheatDefinition definition, CheatParameter parameter, string text, System.Action<string> changed, System.Action submit, int index, string[] drafts)
         {
             VisualElement value = new VisualElement();
@@ -299,6 +390,15 @@ namespace Lumera.ZRay.Editor
                 Toggle toggle = new Toggle { value = text == "true" };
                 toggle.RegisterValueChangedCallback(evt => changed(evt.newValue ? "true" : "false"));
                 value.Add(toggle);
+                return value;
+            }
+
+            if (ColorValueType.IsColor(parameter.Type))
+            {
+                ColorField color = CreateColorField(text);
+                changed(ColorValueType.FormatColor(color.value));
+                color.RegisterValueChangedCallback(evt => changed(ColorValueType.FormatColor(evt.newValue)));
+                value.Add(color);
                 return value;
             }
 
@@ -339,7 +439,6 @@ namespace Lumera.ZRay.Editor
             return value;
         }
 
-        // 값 치트의 위젯. 바꾸면 바로 쓴다(콘솔에서 "id 값"을 친 것과 같다).
         private VisualElement BuildValue(CheatDefinition definition, Label status)
         {
             CheatParameter parameter = definition.Parameters[0];
@@ -366,6 +465,21 @@ namespace Lumera.ZRay.Editor
                 return value;
             }
 
+            if (ColorValueType.IsColor(parameter.Type))
+            {
+                ColorField color = CreateColorField(current);
+                IVisualElementScheduledItem pendingOrNull = null;
+                color.RegisterValueChangedCallback(evt =>
+                {
+                    string line = CheatMenuModel.BuildValueLine(definition, ColorValueType.FormatColor(evt.newValue));
+                    pendingOrNull?.Pause();
+                    pendingOrNull = color.schedule.Execute(() => Run(definition, line, status)).StartingIn(COLOR_COMMIT_DELAY_MS);
+                });
+                value.Add(color);
+                _valueRows.Add(new ValueRow { Definition = definition, SetShown = text => ShowColor(color, text), IsEditing = () => pendingOrNull != null && pendingOrNull.isActive });
+                return value;
+            }
+
             if (choices.Count > 0)
             {
                 DropdownField dropdown = new DropdownField(choices, Mathf.Max(0, choices.IndexOf(current)));
@@ -376,7 +490,6 @@ namespace Lumera.ZRay.Editor
                 return value;
             }
 
-            // 글자는 Enter를 누르거나 칸을 떠날 때 쓴다(isDelayed).
             TextField field = new TextField { value = current, isDelayed = true };
             field.AddToClassList("value-field");
             field.RegisterValueChangedCallback(evt => Run(definition, CheatMenuModel.BuildValueLine(definition, evt.newValue), status));
@@ -398,6 +511,22 @@ namespace Lumera.ZRay.Editor
             return value;
         }
 
+        private static ColorField CreateColorField(string text)
+        {
+            ColorField field = new ColorField { showAlpha = true, hdr = false };
+            field.AddToClassList("value-color");
+            ShowColor(field, text);
+            return field;
+        }
+
+        private static void ShowColor(ColorField field, string text)
+        {
+            if (ColorValueType.TryParseColor(text, out Color32 color))
+            {
+                field.SetValueWithoutNotify(color);
+            }
+        }
+
         private static void AddStepper(VisualElement value, CheatParameter parameter, TextField field)
         {
             Button minus = new Button(() => field.value = parameter.StepText(field.value, -1)) { text = "-" };
@@ -408,7 +537,6 @@ namespace Lumera.ZRay.Editor
             value.Add(plus);
         }
 
-        // 콘솔과 같은 후보(공급자, 기본값)를 메뉴로 띄운다.
         private void ShowCandidates(CheatDefinition definition, int index, string[] drafts, TextField field)
         {
             string[] previous = new string[index];
@@ -448,29 +576,30 @@ namespace Lumera.ZRay.Editor
             Refresh(() => { });
         }
 
-        // 묶음이 하나라도 펴져 있으면 모두 접고, 모두 접혀 있으면 모두 편다.
         private void ToggleAllGroups()
         {
-            if (_model == null)
-            {
-                return;
-            }
+            ChangeMenuState(() => _model.ToggleAllGroups());
+        }
 
-            bool bAnyExpanded = false;
-            foreach (MenuEntry entry in _model.Entries)
+        private void ChangeMenuState(System.Action change)
+        {
+            change();
+            if (_hostOrNull != null)
             {
-                bAnyExpanded |= entry.IsGroup && !entry.IsGroupCollapsed;
+                _hostOrNull.SaveMenuState();
             }
-
-            foreach (MenuEntry entry in new List<MenuEntry>(_model.Entries))
+            else
             {
-                if (entry.IsGroup && entry.IsGroupCollapsed != bAnyExpanded)
-                {
-                    _model.ToggleCollapsed(entry.GroupKey);
-                }
+                _state.Save(_store);
+                PlayerPrefs.Save();
             }
 
             Refresh(() => { });
+        }
+
+        private static bool IsBuiltInCategory(string key)
+        {
+            return key == CheatMenuModel.ALL_KEY || key == CheatMenuModel.FAVORITES_KEY || key == CheatMenuModel.RECENT_KEY || key == CheatMenuModel.PROPERTIES_KEY;
         }
 
         private void ShowFooter(CheatDefinition definition)
@@ -480,7 +609,6 @@ namespace Lumera.ZRay.Editor
                 : $"{CheatFormatter.FormatSignature(definition)}  —  {definition.Description}";
         }
 
-        // 이름(검색어 강조)과 흐린 id.
         private string BuildTitle(CheatDefinition definition)
         {
             string match = EditorGUIUtility.isProSkin ? "#FFD27A" : "#AA6400";
